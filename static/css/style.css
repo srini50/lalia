@@ -926,6 +926,8 @@ mark.unclear { background: #ffe1a8; color: inherit; border-bottom: 2px dotted va
 @media (max-width: 1500px) {
   .vd-wrap { grid-template-columns: 240px minmax(0, 1fr); }
   .vd-po { grid-column: 1 / -1; }
+  /* the PO panel spans the full width below, so a sticky vendor list would float over it */
+  .vd-side { position: static; }
   .nav-label { font-size: 13px; }
 }
 @media (max-width: 1100px) {
