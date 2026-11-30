@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8" /><title>Lalia engine tests</title></head>
+<body>
+<pre id="out">running…</pre>
+<script type="module">
+// Headless checks for the parser and dialog engine.
+// Serve the project root (python -m http.server) and open /tests/engine-test.html.
+import * as store from '/static/js/store.js';
+import * as engine from '/static/js/engine.js';
+import { parseOrder } from '/static/js/parser.js';
+import { detectComplaint } from '/static/js/complaints.js';
+import { amountWords, qtyWords, amountSpeech, parseAmount } from '/static/js/amounts.js';
+import { limits, stats } from '/static/js/negotiation.js';
+import { notSold } from '/static/js/relevance.js';
+
+const out = [];
+let pass = 0, fail = 0;
+const log = (...a) => out.push(a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' '));
+function check(name, cond, detail) {
+  if (cond) { pass++; log('PASS', name); } else { fail++; log('FAIL', name, detail ?? ''); }
+}
+
+try {
+  await store.load();
+  await store.reset();
+  const P = () => store.get().products;
+  const brief = r => r.items.map(i => `${i.status}:${i.productId || (i.candidates || []).join('/') || i.raw}:${i.qty ?? ''}${i.assumed ? '(default)' : ''}:${i.conf}`);
+
+  // ── Parser ──
+  const cases = [
+    ['Rendu kilo thakkali, oru litre paal, anju muttai venum', ['ok:tomato:2', 'ok:milk:1', 'ok:eggs:5']],
+    ['Kaal kilo vengayam, arai kilo urulaikizhangu', ['ok:onion:0.25', 'ok:potato:0.5']],
+    ['Aavin paal rendu packet', ['ok:aavin-milk:2']],
+    ['25 kilo arisi edutha konjam kammi pannuveengala?', ['ok:rice:25']],
+    ['Paal oru litre', ['ok:milk:1']],
+    ['Thakkali onnu kilo podhum', ['ok:tomato:1']],
+    ['இரண்டு கிலோ தக்காளி, ஒரு லிட்டர் பால்', ['ok:tomato:2', 'ok:milk:1']],
+    ['2 kg tomato and a dozen eggs', ['ok:tomato:2', 'ok:eggs:12']],
+    ['thakkali rendu kilo vengayam moonu kilo', ['ok:tomato:2', 'ok:onion:3']],
+    ['250 gram tea powder, 500g curd', ['ok:tea:1', 'ok:curd:1']],
+    ['muttai', ['ok:eggs:6(default)']],
+    ['rendu packet paal', ['ok:milk:1']],
+    ['nalla ennai oru litre, iruvathanju kilo arisi', ['ok:gingelly:1', 'ok:rice:25']],
+  ];
+  for (const [text, want] of cases) {
+    const got = brief(parseOrder(text, P())).map(s => s.split(':').slice(0, 3).join(':'));
+    check(`parse "${text}"`, JSON.stringify(got) === JSON.stringify(want), { got, want });
+  }
+  const noisy = parseOrder('Rendu palk, oru kilo takkaali, oru packet maggi', P());
+  log('noisy →', brief(noisy));
+  check('noisy: palk asks paalak vs paal', noisy.items[0].status === 'clarify' && noisy.items[0].candidates.includes('milk') && noisy.items[0].candidates.includes('spinach'));
+  check('noisy: takkaali → tomato (fuzzy)', noisy.items[1].status === 'ok' && noisy.items[1].productId === 'tomato' && noisy.items[1].conf < 1);
+  check('noisy: maggi flagged unknown with qty', noisy.items[2].status === 'unknown' && noisy.items[2].raw === 'maggi');
+
+  const cmp = detectComplaint('Thakkali azhugi irundhuchu, paal late ah vandhuchu', P());
+  log('complaint →', cmp);
+  check('complaint: quality+late', cmp && cmp.issues[0].issue_type === 'quality' && cmp.issues[0].productIds[0] === 'tomato' && cmp.issues[1].issue_type === 'late' && cmp.issues[1].productIds[0] === 'milk');
+  check('no complaint in a normal order', detectComplaint('Rendu kilo thakkali', P()) === null);
+
+  // ── Engine flows ──
+  const cid = 'lakshmi';
+  const ses = () => engine.session(cid);
+  const lastBots = n => ses().messages.filter(m => m.from !== 'user').slice(-n).map(m => m.text);
+  engine.ensureGreeting(cid);
+  log('greeting →', lastBots(2));
+  check('greeting includes rice reorder reminder', lastBots(1)[0].includes('15 days') || lastBots(1)[0].includes('15 naal'));
+
+  engine.handleUserInput(cid, 'Rendu kilo thakkali, oru litre paal, anju muttai venum', { via: 'demo' });
+  log('a) →', lastBots(2));
+  const card = ses().messages.filter(m => m.kind === 'card').pop();
+  check('a) total ₹175', card.card.total === 175, card.card.total);
+  check('a) co-purchase suggestion offered', lastBots(1)[0].toLowerCase().includes('curd') || lastBots(1)[0].toLowerCase().includes('thayir'));
+
+  engine.handleUserInput(cid, 'Thakkali onnu kilo podhum', { via: 'demo' });
+  log('h) →', lastBots(2));
+  check('h) correction makes total ₹135', ses().messages.filter(m => m.kind === 'card').pop().card.total === 135);
+
+  engine.handleUserInput(cid, 'Muttai venam', { via: 'demo' });
+  check('remove eggs → total ₹100', ses().messages.filter(m => m.kind === 'card').pop().card.total === 100);
+
+  const stockBefore = store.product('tomato').stock;
+  const ordersBefore = store.get().orders.length;
+  engine.handleUserInput(cid, 'Seri', { via: 'demo' });
+  log('seri →', lastBots(1));
+  check('seri confirms order', store.get().orders.length === ordersBefore + 1 && ses().draft === null, lastBots(1));
+  check('stock decremented', store.product('tomato').stock === stockBefore - 1);
+  const o = store.get().orders[store.get().orders.length - 1];
+  log('order →', o.id, o.items.map(i => `${i.name} ${i.qty}`), o.total);
+
+  // Out of stock
+  engine.handleUserInput(cid, 'Aavin paal rendu packet', { via: 'demo' });
+  log('c) →', lastBots(2));
+  const oosPrompt = ses().messages.filter(m => m.actions && !m.done).pop();
+  check('c) offers Arokya ₹64', oosPrompt.text.includes('64') && oosPrompt.actions.length === 3);
+  engine.command(cid, oosPrompt.actions[2].cmd, oosPrompt.id); // notify me
+  check('notify stored', store.get().notifyList.some(n => n.productId === 'aavin-milk' && n.status === 'waiting'));
+  engine.updateProduct('aavin-milk', { stock: 20 });
+  log('restock →', lastBots(1));
+  check('restock notifies customer', lastBots(1)[0].includes('Aavin'));
+  engine.command(cid, 'cancel');
+
+  // ── Relevance: only grocery orders reach the draft ──
+  check('notSold: iphone → electronics', notSold('oru iphone venum')?.category === 'electronics');
+  check('notSold: dolo 650 → medicine', notSold('dolo 650')?.category === 'medicine');
+  check('notSold: beer → restricted', notSold('rendu beer')?.category === 'restricted');
+  check('notSold: grocery words win (biryani masala, dosa maavu)', notSold('biryani masala') === null && notSold('dosa maavu') === null);
+  check('notSold: maggi is not refused', notSold('maggi') === null);
+  const rc = 'annapoorna';
+  const rs = () => engine.session(rc);
+  const rBot = () => rs().messages.filter(m => m.from !== 'user').pop();
+  const enquiries = () => store.get().notifyList.filter(n => n.kind === 'enquiry').length;
+  engine.clearChat(rc);
+  const enqBefore = enquiries();
+  engine.handleUserInput(rc, 'Oru iPhone venum', { via: 'demo' });
+  log('iphone →', rBot().text);
+  check('iphone: refused, no draft, no "ask the shop"', !rs().draft && rBot().text.toLowerCase().includes('iphone') && !rBot().actions && enquiries() === enqBefore);
+  engine.handleUserInput(rc, 'Inniku mazhai varuma?', { via: 'demo' });
+  log('weather →', rBot().text);
+  check('off-topic: weather answered as off-topic, no draft', !rs().draft && rBot().text.includes('Vel Mart') && !rBot().actions);
+  engine.handleUserInput(rc, 'Rendu kilo thakkali, oru shirt', { via: 'demo' });
+  const rMsgs = rs().messages.filter(m => m.from !== 'user').slice(-3).map(m => m.text).join(' | ');
+  log('mixed →', rMsgs);
+  check('mixed: tomato kept, shirt refused', rs().draft && rs().draft.lines.length === 1 && rs().draft.lines[0].productId === 'tomato' && rMsgs.toLowerCase().includes('shirt'));
+  engine.command(rc, 'cancel');
+  engine.handleUserInput(rc, 'Oru packet maggi', { via: 'demo' });
+  check('unknown grocery (maggi) still offers "ask the shop"', (rBot().actions || []).some(a => a.cmd.startsWith('unk-ask')));
+  engine.command(rc, 'cancel');
+  engine.updateProduct('aavin-milk', { stock: 0 });
+
+  // Discount + negotiation thread
+  const threadsBefore = store.get().threads.length;
+  engine.handleUserInput(cid, '25 kilo arisi edutha konjam kammi pannuveengala?', { via: 'demo' });
+  log('d) →', lastBots(3));
+  const dcard = ses().messages.filter(m => m.kind === 'card').pop();
+  check('d) 5% applied, whole rupees: ₹1,092', dcard.card.total === 1092, dcard.card.total);
+  const th = store.get().threads[store.get().threads.length - 1];
+  check('d) negotiation thread opened', store.get().threads.length === threadsBefore + 1 && th.customerId === cid && th.original === 1150, th);
+  const lalOffer = ses().messages.filter(m => m.kind === 'offer').pop();
+  check('d) Lalia offer card ₹1,150 → ₹1,092', lalOffer && th.offers[0].by === 'lalia' && th.offers[0].amount === 1092 && lalOffer.text.includes('₹1,092'), lalOffer?.text);
+  check('d) offer spoken in words', /aayirathu thonnooru rendu rooba/i.test(lalOffer.say), lalOffer.say);
+  engine.handleUserInput(cid, 'Innum konjam kammi panna mudiyuma?', { via: 'demo' });
+  check('l) beyond Lalia limit → escalated to vendor', th.status === 'Open' && th.unread === 1 && th.waitingSince, th.status);
+  check('l) customer messages logged in thread', th.messages.filter(m => m.from === 'customer').length === 2);
+  const tmId = engine.vendorOffer(th.id, 1075, { note: 'Aayirathu ezhupathu anju final', voice: true });
+  const vOffer = ses().messages.filter(m => m.kind === 'offer').pop();
+  log('vendor offer →', vOffer.text, '|', vOffer.say);
+  check('vendor counter: Countered, voice + text in chat', th.status === 'Countered' && vOffer.from === 'shop' && vOffer.text.includes('₹1,075') && tmId);
+  check('vendor counter spoken: "aayirathu ezhupathu anju rooba"', /Irupathanju kilo arisi, aayirathu ezhupathu anju rooba/.test(vOffer.say), vOffer.say);
+  check('earlier Lalia offer superseded', th.offers[0].status === 'superseded' && lalOffer.done);
+  const nOrders = store.get().orders.length;
+  engine.handleUserInput(cid, 'Seri', { via: 'demo' });
+  const ord = store.get().orders[store.get().orders.length - 1];
+  log('accept →', lastBots(2), ord.id, ord.total, ord.negotiation);
+  check('seri → Accepted, order at ₹1,075', th.status === 'Accepted' && th.final === 1075 && store.get().orders.length === nOrders + 1 && ord.total === 1075, { status: th.status, total: ord.total });
+  check('bill carries discount + negotiation link', ord.discount === 75 && ord.negotiation?.threadId === th.id && th.orderId === ord.id);
+  check('price ladder 1150 → 1092 → 1075 ✓', JSON.stringify([th.original, ...th.offers.map(o => o.amount)]) === '[1150,1092,1075]' && th.offers[1].status === 'accepted');
+
+  // Oil tin: Lalia's own auto-approve limit (3%) before asking the vendor
+  engine.handleUserInput(cid, 'Anju litre ennai tin, kammi pannuveengala?', { via: 'demo' });
+  const oil = store.get().threads[store.get().threads.length - 1];
+  check('m) oil bulk 2%: ₹750 → ₹735', oil.offers[0]?.amount === 735, oil.offers.map(o => o.amount));
+  engine.handleUserInput(cid, 'Innum konjam kammi panna mudiyuma?', { via: 'demo' });
+  check('m) Lalia auto-approves 3%: ₹727, not escalated', oil.offers[1]?.amount === 727 && oil.offers[1].by === 'lalia' && !oil.unread, oil);
+  engine.handleUserInput(cid, 'Innum kammi', { via: 'demo' });
+  check('m) next ask goes to the vendor', oil.status === 'Open' && oil.unread === 1);
+  engine.vendorReject(oil.id);
+  check('vendor reject: request closed, ₹727 offer still stands', oil.status === 'Countered' && !oil.waitingSince && oil.offers[1].status === 'active' && /mudiyala.*₹727/.test(lastBots(1)[0]), lastBots(1));
+  engine.command(cid, 'cancel');
+
+  // Complaint
+  engine.handleUserInput(cid, 'Thakkali azhugi irundhuchu, paal late ah vandhuchu', { via: 'demo' });
+  log('e) →', lastBots(1));
+  const c = store.get().complaints[0];
+  log('complaint record →', c);
+  check('complaint stored with order id', c && c.order_id && c.issues.length === 2);
+
+  // Memory
+  engine.handleUserInput(cid, 'Paal oru litre', { via: 'demo' });
+  log('f) →', lastBots(2));
+  check('f) suggests curd and bread', /curd|thayir/i.test(lastBots(1)[0]) && /bread|rotti/i.test(lastBots(1)[0]));
+  engine.handleUserInput(cid, 'seri', { via: 'demo' });
+  log('f) yes →', lastBots(3));
+  engine.command(cid, 'cancel');
+
+  // Noisy
+  engine.handleUserInput(cid, 'Rendu palk, oru kilo takkaali, oru packet maggi', { via: 'demo' });
+  log('g) →', lastBots(4));
+  engine.handleUserInput(cid, 'paal', { via: 'demo' });
+  log('g) answer paal →', lastBots(3));
+  const gcard = ses().messages.filter(m => m.kind === 'card').pop();
+  check('g) clarify resolved to milk 2 L', gcard.card.lines.some(l => l.productId === 'milk' && l.qty === 2));
+
+  // Tamil replies
+  engine.command(cid, 'cancel');
+  store.update(s => { s.settings.lang = 'ta'; });
+  engine.handleUserInput(cid, 'Rendu kilo thakkali', { via: 'demo' });
+  log('ta →', lastBots(2));
+  check('Tamil reply uses Tamil script', /[஀-௿]/.test(ses().messages.filter(m => m.kind === 'card').pop().text));
+  store.update(s => { s.settings.lang = 'tanglish'; });
+
+  // Hostel memory
+  engine.ensureGreeting('hostel');
+  log('hostel greeting →', engine.session('hostel').messages.map(m => m.text));
+
+  // ── Amounts: words both ways ──
+  const W = [
+    [1075, 'tanglish', 'aayirathu ezhupathu anju rooba'],
+    [1075, 'en', 'one thousand seventy five rupees'],
+    [1075, 'ta', 'ஆயிரத்து எழுபத்து ஐந்து ரூபாய்'],
+    [1092.5, 'en', 'one thousand ninety two rupees and fifty paise'],
+    [14125, 'tanglish', 'pathinaalu aayirathu nootri irupathanju rooba'],
+    [2300, 'ta', 'இரண்டாயிரத்து முந்நூறு ரூபாய்'],
+    [150000, 'en', 'one lakh fifty thousand rupees'],
+  ];
+  for (const [n, l, want] of W) check(`words ${n} ${l}`, amountWords(n, l) === want, amountWords(n, l));
+  check('qty words: irupathanju kilo', qtyWords(25, 'kg', 'tanglish') === 'irupathanju kilo', qtyWords(25, 'kg', 'tanglish'));
+  check('speech: "Irupathanju kilo arisi, aayirathu ezhupathu anju rooba"',
+    amountSpeech('tanglish', { amount: 1075, items: [{ productId: 'rice', qty: 25, unit: 'kg' }], products: P() }) === 'Irupathanju kilo arisi, aayirathu ezhupathu anju rooba');
+  check('speech en: "25 kilo rice, one thousand seventy five rupees"',
+    amountSpeech('en', { amount: 1075, items: [{ productId: 'rice', qty: 25, unit: 'kg' }], products: P() }) === '25 kilo rice, one thousand seventy five rupees');
+  const A = [
+    ['aayirathu ezhupathu anju', 1075], ['₹1,075 final', 1075], ['one thousand seventy five rupees', 1075],
+    ['25 kilo arisi aayirathu ezhupathu anju', 1075], ['ஆயிரத்து எழுபத்து ஐந்து ரூபாய்', 1075], ['irupathaaru arai', 26.5],
+    ['1100 illa 1075 ku tharen', 1075], ['1092 rupees 50 paise', 1092.5], ['rendaayirathu nootri aimbathu', 2150], ['seri', null],
+  ];
+  for (const [text, want] of A) check(`parse amount "${text}"`, parseAmount(text) === want, parseAmount(text));
+
+  // ── Seeded negotiations, guardrails, suppliers, expiry ──
+  await store.reset();
+  const T = () => store.get().threads;
+  const openC = T().filter(t => t.kind === 'customer' && (t.status === 'Open' || t.status === 'Countered'));
+  const closedC = T().filter(t => t.kind === 'customer' && !(t.status === 'Open' || t.status === 'Countered'));
+  check('seed: 3 open + 2 closed customer threads + 1 supplier', openC.length === 3 && closedC.length === 2 && T().filter(t => t.kind === 'supplier').length === 1, T().map(t => [t.id, t.kind, t.status]));
+  const hostelT = T().find(t => t.customerId === 'hostel' && t.lines.length === 5);
+  const lim = limits(hostelT, P());
+  check('hostel monthly: Lalia ₹13,650, floor ₹13,368', hostelT.offers[0].amount === 13650 && lim.floor === 13368, lim);
+  engine.vendorOffer(hostelT.id, 13500, {});
+  engine.command('hostel', `offer-accept:${hostelT.id}:${hostelT.offers[hostelT.offers.length - 1].id}`);
+  const hOrd = store.get().orders[store.get().orders.length - 1];
+  check('seeded thread accepted from chat → order ₹13,500', hostelT.status === 'Accepted' && hOrd.customerId === 'hostel' && hOrd.total === 13500 && hOrd.items.length === 5, hOrd.total);
+  const sn = T().find(t => t.kind === 'supplier');
+  engine.supplierAccept(sn.id);
+  check('supplier accept → onion cost ₹26.5, 50 kg incoming', store.product('onion').cost === 26.5 && store.product('onion').incoming === 50 && sn.status === 'Accepted');
+  engine.receiveStock('onion');
+  check('receive supplier stock', store.product('onion').incoming === 0 && store.product('onion').stock === 140);
+  const oilT = T().find(t => t.customerId === 'lakshmi' && t.status === 'Countered');
+  engine.tick(Date.now() + 3 * 3600000);
+  check('offers expire after 2 hours', oilT.status === 'Expired' && oilT.offers.every(o => o.status !== 'active'));
+  const st = stats(store.get());
+  log('stats →', st);
+  check('stats: accepted today + conversion', st.acceptedToday === 1 && st.conversion > 0, st);
+} catch (e) {
+  fail++;
+  log('ERROR', e.message, e.stack);
+}
+log(`\n${pass} passed, ${fail} failed`);
+document.getElementById('out').textContent = out.join('\n');
+</script>
+</body>
+</html>

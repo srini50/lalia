@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+# The database and its generated secret (data/*.json and data/*.csv are part of the app)
+data/lalia.db
+data/lalia.db-*
+data/*.db
+data/.secret_key
+*.log
+err.txt
+dom.html

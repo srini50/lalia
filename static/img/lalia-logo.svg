@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 172 48" role="img" aria-label="Lalia">
+  <title>Lalia: Your Voice. Your Local Store</title>
+  <!-- Mark: a lowercase "l" whose stem flows into a speech bubble with sound waves. -->
+  <rect x="0.75" y="0.75" width="46.5" height="46.5" rx="12" fill="#073d25" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>
+  <path d="M13.5 8.5V28.5c0 5 3.4 8.5 8.4 8.5h0.6l4.6-6" fill="none" stroke="#8fe3b0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="21" y="11" width="20" height="20" rx="7" fill="#8fe3b0"/>
+  <rect x="25.5" y="18" width="3" height="6" rx="1.5" fill="#073d25"/>
+  <rect x="29.5" y="15" width="3" height="12" rx="1.5" fill="#073d25"/>
+  <rect x="33.5" y="18" width="3" height="6" rx="1.5" fill="#073d25"/>
+  <!-- Wordmark -->
+  <text x="58" y="34" font-family="'DM Sans', 'Segoe UI', Arial, sans-serif" font-size="30" font-weight="700" letter-spacing="-0.5" fill="#073d25">lalia</text>
+</svg>

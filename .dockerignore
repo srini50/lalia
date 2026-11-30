@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.git/
+.vscode/
+.idea/
+*.log
+err.txt
+data/*.db
+data/*.db-*
+data/.secret_key

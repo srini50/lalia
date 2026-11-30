@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8" /><title>Lalia PDF tests</title>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+</head>
+<body>
+<pre id="out">running…</pre>
+<script type="module">
+// Builds every PDF from a full vendor flow (save() is intercepted; nothing downloads).
+import * as store from '/static/js/store.js';
+import * as ve from '/static/js/vendor-engine.js';
+import * as engine from '/static/js/engine.js';
+import * as docs from '/static/js/docs.js';
+
+const out = [];
+let pass = 0, fail = 0;
+const check = (name, cond, detail) => { if (cond) { pass++; out.push('PASS ' + name); } else { fail++; out.push('FAIL ' + name + ' ' + (detail ?? '')); } };
+const saved = [];
+window.jspdf.jsPDF.API.save = function (name) { saved.push({ name, pages: this.internal.getNumberOfPages(), bytes: this.output().length }); };
+try {
+  await store.load(); await store.reset();
+  const s = store.get();
+  const M = 'murugan';
+  ['Murugan Traders, 50 kilo vengayam, 25 kilo urulai, rate enna?', 'V:Vengayam 28 urulai 32 naalaikku kaalaila delivery', 'Seri, confirm']
+    .forEach(t => (t.startsWith('V:') ? ve.turn(M, 'Vendor', t.slice(2)) : ve.turn(M, 'Shop', t)));
+  const po = ve.currentPO(M);
+  ve.vendorReply(po.id, 'Urulai 32 illa, 34');
+  const q = ve.openQuestions(ve.currentCall(M)).pop();
+  ve.command(ve.currentCall(M).id, q.id, q.actions[0].cmd);
+  docs.poPdf(po, s.suppliers[0], s.products, 1);
+  docs.poPdf(po, s.suppliers[0], s.products);
+  ve.grnStart(po.id);
+  ve.grnSpeak(po.id, 'Vengayam 48 kilo vandhuchu, urulai full-a vandhuchu');
+  ve.postGRN(po.id);
+  const rep = ve.grnReport(po);
+  docs.grnPdf(po, s.suppliers[0], s.products, rep);
+  docs.mismatchPdf(po, s.suppliers[0], s.products, rep);
+  docs.dailySummaryPdf(ve.todaysPurchases(), s.suppliers, s.products);
+  engine.handleUserInput('lakshmi', 'Rendu kilo thakkali, oru litre paal');
+  engine.command('lakshmi', 'confirm');           // the order card's Confirm button
+  engine.handleUserInput('lakshmi', 'Kadan-la ezhudhunga');
+  const o = s.orders[s.orders.length - 1];
+  docs.billPdf(o, s.customers[0]);
+  out.push(JSON.stringify(saved));
+  check('6 PDFs built', saved.length === 6, saved.length);
+  check('PO v1 and v2 files', saved[0].name === `${po.id}-v1.pdf` && saved[1].name === `${po.id}-v2.pdf`);
+  check('GRN, mismatch, summary, bill', /^GRN-/.test(saved[2].name) && /mismatch/.test(saved[3].name) && /^purchases-/.test(saved[4].name) && /-bill\.pdf$/.test(saved[5].name));
+  check('every PDF has content', saved.every(x => x.bytes > 3000 && x.pages >= 1));
+  check('kadan payment recorded on the order', o.payment?.method === 'credit' && s.ledger.some(e => e.ref === o.id && e.type === 'sale'));
+} catch (e) { fail++; out.push('ERROR ' + e.message + ' ' + e.stack); }
+out.push(`\n${pass} passed, ${fail} failed`);
+document.getElementById('out').textContent = out.join('\n');
+</script>
+</body>
+</html>

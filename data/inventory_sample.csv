@@ -1,0 +1,40 @@
+Vel Mart
+Stock Summary
+1-Apr-2026 to 30-Nov-2026
+
+Item Code,Stock Item,Group,Closing Stock,Unit,Purchase Rate,MRP
+VM1001,Tomato,Vegetables,60,Kgs,32.00,40.00
+VM1002,Onion,Vegetables,90,Kgs,28.00,35.00
+VM1003,Potato,Vegetables,70,Kgs,24.00,30.00
+VM1004,Ginger,Vegetables,6,Kgs,128.00,160.00
+VM1005,Carrot,Vegetables,25,Kgs,48.00,60.00
+VM1006,Brinjal,Vegetables,20,Kgs,32.00,40.00
+VM1007,Green Chilli,Vegetables,8,Kgs,64.00,80.00
+VM1008,Coriander Leaves,Vegetables,40,Bunch,8.00,10.00
+VM1009,Spinach (Palak),Vegetables,30,Bunch,16.00,20.00
+VM1010,Coconut,Vegetables,60,Nos,28.00,35.00
+VM1011,Banana,Fruits,20,Doz,48.00,60.00
+VM1012,Milk (Toned),Dairy,40,Ltr,48.00,60.00
+VM1013,Aavin Milk,Dairy,0,Pkt,46.50,58.00
+VM1014,Arokya Milk,Dairy,30,Pkt,51.00,64.00
+VM1015,Curd,Dairy,35,Pkt,24.00,30.00
+VM1016,Ghee,Dairy,15,Pkt,120.00,150.00
+VM1017,Eggs,Dairy,300,Nos,5.50,7.00
+VM1018,Bread,Bakery,25,Pkt,36.00,45.00
+VM1019,Biscuits,Bakery,50,Pkt,24.00,30.00
+VM1020,Rice (Ponni),Grains,500,Kgs,37.00,46.00
+VM1021,Toor Dal,Grains,60,Kgs,128.00,160.00
+VM1022,Moong Dal,Grains,30,Kgs,104.00,130.00
+VM1023,Atta (Wheat Flour),Grains,80,Kgs,44.00,55.00
+VM1024,Rava,Grains,40,Kgs,40.00,50.00
+VM1025,Sugar,Grocery,120,Kgs,36.00,45.00
+VM1026,Salt,Grocery,80,Kgs,20.00,25.00
+VM1027,Tamarind,Grocery,20,Kgs,144.00,180.00
+VM1028,Chilli Powder,Masala,40,Pkt,36.00,45.00
+VM1029,Turmeric Powder,Masala,40,Pkt,24.00,30.00
+VM1030,Sunflower Oil,Oil,60,Ltr,120.00,150.00
+VM1031,Gingelly Oil,Oil,20,Ltr,304.00,380.00
+VM1032,Tea Powder,Beverages,30,Pkt,96.00,120.00
+VM1033,Coffee Powder,Beverages,30,Pkt,112.00,140.00
+VM1034,Bath Soap,Household,60,Nos,32.00,40.00
+VM1035,Detergent Powder,Household,30,Kgs,88.00,110.00

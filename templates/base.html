@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#073d25" />
+  <link rel="icon" href="{{ url_for('static', filename='img/favicon.svg') }}" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='img/favicon.svg') }}" />
+  <meta name="description" content="Lalia turns every spoken order at Vel Mart into a checked, written record: transcript, purchase order, vendor confirmation and bill." />
+  <title>{{ title }} · Lalia · Vel Mart</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Tamil:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+  <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js" defer></script>
+</head>
+<body data-page="{{ page }}" class="page-{{ page }}">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="appbar no-print">
+    <a class="brand" href="/" aria-label="Lalia home">
+      <img class="brand-mark" src="{{ url_for('static', filename='img/favicon.svg') }}" alt="" width="40" height="40" />
+      <span class="brand-text">
+        <span class="brand-name">Lalia</span>
+        <span class="brand-sub">Your Voice. Your Local Store</span>
+      </span>
+    </a>
+
+    <nav class="mainnav" aria-label="Main">
+      {% for key, label, icon in nav %}
+      <a href="{{ pages[key].path }}" class="nav-link {% if key == page %}active{% endif %}" {% if key == page %}aria-current="page"{% endif %}>
+        <i class="bi bi-{{ icon }}"></i><span class="nav-label">{{ label }}</span>
+        <span class="badge" id="badge-{{ key }}" hidden></span>
+      </a>
+      {% endfor %}
+    </nav>
+
+    <div class="appbar-actions">
+      <label class="voice-select" title="Language Lalia speaks in">
+        <i class="bi bi-translate"></i>
+        <select id="langSelect" aria-label="Spoken language">
+          <option value="ta">தமிழ்</option>
+          <option value="tanglish">Tanglish</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+      <button class="icon-btn light" data-action="toggle-mute" id="globalMute" title="Mute / unmute Lalia's voice" aria-label="Mute Lalia"><i class="bi bi-volume-up-fill"></i></button>
+      <button class="btn-ghost" data-action="reset-demo" title="Clear all demo data and start again">
+        <i class="bi bi-arrow-counterclockwise"></i><span>Reset</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main">
+    {% block content %}{% endblock %}
+  </main>
+
+  {% include '_dialogs.html' %}
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+Build a working web prototype of "Lalia: Your Voice. Your Local Store" for Vel Mart, a family supermarket in Tamil Nadu. Customers order by voice and the shopkeeper orders stock from vendors by phone daily; spoken orders cause mistakes. Lalia turns every conversation into a checked record: transcript, bill, purchase order, vendor confirmation, goods received note. Pages: Customer Chat, Vendor Desk, Orders, Negotiations, Credit Book. Stack: Flask backend, plain JavaScript, shared localStorage, jsPDF. The browser records audio (MediaRecorder) and posts it to /api/transcribe. Speech-to-text: Wispr Flow API (REST transcribe endpoint, API key in .env), with catalogue names and vendor slang as vocabulary hints; OpenAI Whisper as fallback. Translation: a separate OpenAI GPT model (gpt-4o-mini) translates Tamil/Tanglish to English and replies back to Tamil. Speak replies with speechSynthesis. Models configurable. Add demo buttons for every scenario.
+
+Your users and their languages:
+- Customers: households, elderly people, hostels and restaurants ordering by WhatsApp voice note with local names (thakkali, paal, arisi). Many can't type English.
+- Shopkeeper and staff: pack orders, buy stock, check deliveries.
+- Vendors (rice mill, milk agent, vegetable mandi, distributor): Tamil with market slang ("oru moota" = one sack).
+- Pilot: Tamil, Tanglish, English, often mixed; Telugu, Malayalam, Hindi, Kannada later.
+
+The voice flow, step by step:
+Customer (WhatsApp-style chat):
+1. Customer taps the mic: "Rendu kilo thakkali, oru litre paal, anju muttai venum."
+2. Lalia maps local names to products, parses quantities ("kaal kilo" = ¼ kg, "arai" = ½), checks stock, prices and discount rules.
+3. Lalia reads back the order with a total: "Confirm?"
+4. Customer says "Seri", "No", or corrects ("thakkali onnu kilo podhum"); Lalia updates and reads back.
+5. Out of stock: offers a substitute (add, skip, notify me).
+6. Bulk discount ("25 kilo arisi kammi pannuveengala?"): answered within shop rules or passed to the shopkeeper.
+7. Memory: "You usually take curd and bread with milk. Add them?" Nothing is added without a yes.
+8. Payment: cash, UPI or kadan (credit, with the customer's words as proof). The order reaches the dashboard with bill PDF ready.
+9. Feedback: "Thakkali azhugi irundhuchu" becomes a complaint with replace or refund.
+Vendor call (Vendor Desk):
+10. Shopkeeper picks the speaker (Shop/Vendor) and speaks: "Murugan Traders, 50 kilo vengayam, 25 kilo urulai, rate enna?"
+11. Vendor: "Vengayam 28, urulai 32, naalaikku delivery." Lalia fills a draft purchase order and reads it back: "Onion 50 kg × ₹28 = ₹1,400. Potato 25 kg × ₹32 = ₹800. Total ₹2,200. Correct?"
+12. Voice corrections change only that line: "Vengayam 40 kilo dhaan", "Rate 26 nu sonnaru", "Urulai remove pannu".
+13. "Seri, confirm" works only when every line is clear and priced. It locks version 1, creates the PO PDF and sends the vendor text plus a Tamil voice note. "Inji 120 illa, 130" reopens one line and creates version 2.
+14. Delivery: "Vengayam 38 kilo dhaan vandhuchu, oru moota azhugi." Lalia compares with the PO and vendor bill, then updates stock, payable, and credit and return notes.
+
+What the product says or shows back:
+- Chat: transcript under each voice note; spoken and text replies, large fonts.
+- Order card: "Tomato 2 kg ₹80, Milk 1 L ₹60, Eggs 5 ₹35. Total ₹175. Confirm?" with Confirm/Edit.
+- Out-of-stock card: "Aavin milk is out of stock. Arokya milk ₹64, add it?"
+- Draft PO table: confidence colours (green/amber/red), last paid rate, highlighted changes, change log.
+- PDFs: customer bill, purchase order with versions, goods received note, mismatch report, daily summary.
+- Every amount in digits and spoken words, with 🔊: "aayirathu irunooru rooba".
+- Dashboards: orders board, stock, complaints, vendor call history, rate comparison, Credit Book (kadan and vendor payables).
+
+Noise, accents, mixed languages and misheard input:
+- Tamil, English and Tanglish mixed in one sentence, regional accents, numbers in any form ("rendu", "two", "2", "irupathettu" = 28).
+- Match item names and numbers on the original Tamil/Tanglish transcript, not the translation, so "thakkali" or "kaal kilo" is never mistranslated; use GPT translation only for meaning and replies.
+- Synonyms and fuzzy matching (takkali → Tomato).
+- Attach numbers by word order; number + unit = quantity, number near a rate word = rate.
+- "32 illa, 34" replaces the previous number, even across a pause.
+- Confirm confusable numbers ("Ezhupathu (70) or ezhu (7)?") and units (kilo vs gram, sack vs kilo).
+- Flag rates 20% off the last paid rate or 10× usual quantities.
+- Missing quantity: use a default and say it ("Eggs 5, correct?").
+- Low confidence: ask, never guess ("Paal (milk) or paalak (spinach)?"); unknown items flagged, never dropped.
+- Noise or partial audio: use transcript confidence; keep understood items, ask to repeat only the unclear part.
+- Nothing is billed, packed, ordered or credited until confirmed by voice or tap.

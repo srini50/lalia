@@ -1,0 +1,77 @@
+Update the existing "Lalia: Your Voice. Your Local Store" prototype for Vel Mart (Flask backend, plain JavaScript ES modules, jsPDF, Wispr Flow / Whisper speech, gpt-4o-mini translation). Keep every existing page, flow, demo button and test working. Make five changes.
+
+1. New Lalia logo
+- Replace the current header mark (a Bootstrap mic icon in a green square) with an original Lalia logo: an SVG at static/img/lalia-logo.svg plus a favicon (static/img/favicon.svg).
+- Idea: a lowercase "l" whose stem flows into a speech bubble with soft sound waves, in the existing green palette (#073d25 dark, a lighter accent), readable at 24 px and in both light and dark headers.
+- Use it in templates/base.html (brand mark, favicon, theme colour), on PDFs (PO, bill, GRN header) and in README.
+
+2. Whisper-style voice symbol
+- Replace every mic glyph used for voice input (bi-mic, bi-mic-fill, the 🎤 emoji before transcripts) with one shared "whisper" icon: soft waveform bars, in an inline SVG sprite (static/img/icons.svg, symbol id "whisper") used via <svg class="ic-whisper"><use href="#whisper"/></svg>, or a CSS mask class .ic-whisper.
+- Recording state: the bars animate (gentle wave) instead of the red pulse; keep the red colour for "recording" so it stays obvious. Keep aria-labels ("Hold to talk").
+- Places: templates/customer.html, vendor_desk.html, credit_book.html, negotiations.html, and the JS that renders mic buttons or "via mic" badges (customer.js, creditbook.js, negotiations.js, dashboard.js).
+- Do not use any company's logo or trademark (not the Wispr Flow logo); it is an original icon.
+
+3. Well-architected backend with a maintained database
+Restructure the server into a layered package; app.py stays a thin entry point that still exposes `app` (gunicorn "app:app" and tests/test_api.py import it).
+
+lalia/
+  __init__.py          create_app(config) factory: config, logging, DB init, blueprints, error handlers (JSON for /api/*)
+  config.py            Settings from environment (.env): DATABASE_URL (default sqlite:///data/lalia.db), INVENTORY_SOURCE, INVENTORY_FORMAT, INVENTORY_SYNC_MINUTES, speech keys
+  db.py                SQLite via the standard library (no ORM needed): connection per request, WAL mode, foreign keys on, schema migrations in lalia/migrations/NNN_name.sql tracked in a schema_version table
+  models.py            Dataclasses / typed dicts for Product, Customer, Vendor, Order, PurchaseOrder, LedgerEntry, InventorySyncRun
+  repositories/        One module per aggregate (products, customers, vendors, orders, purchase_orders, ledger, negotiations, settings); only these modules run SQL
+  services/            Business rules that span repositories: inventory_sync.py, stock.py (every stock change is a stock_movement row), state.py (load/save the client state)
+  routes/              Blueprints: pages.py (the five pages + /tests), api_state.py, api_inventory.py, api_speech.py (existing /api/transcribe, /api/translate, /api/health), webhooks.py (/webhook/whatsapp, /webhook/ivr stubs)
+  speech.py            Moved from the root, unchanged behaviour
+
+Database tables (all with created_at / updated_at):
+- products (id PK, sku UNIQUE, name, ta, category, unit, price, cost, stock, low_at, default_qty, step, pack_size, pack_unit, sack_qty, box_qty, max_discount, min_price, auto_pct, synonyms JSON, discount_rules JSON, substitutes JSON, source 'lalia'|'inventory', inventory_synced_at)
+- stock_movements (id, product_id FK, delta, reason 'order'|'grn'|'return'|'adjust'|'inventory_sync', ref, ts): stock is never changed without a movement row
+- customers, vendors (with vendor_items join table), orders + order_lines, purchase_orders + po_versions + po_lines, ledger_entries (kadan and payables, with the proof text), negotiation_threads + messages, complaints, notify_list, settings
+- audit_log (ts, entity, entity_id, action, before JSON, after JSON, source 'voice'|'tap'|'sync'|'api'): history is never deleted, matching the app's "versions, never delete" rule
+- inventory_sync_runs (id, started_at, finished_at, source, file_name, rows, matched, updated, added, unmatched JSON, errors JSON, status)
+
+Seed: on first run, migrations create the schema and seed it from data/catalogue.json (the current SEED_PRODUCTS with Tamil names, synonyms, sack/box sizes, discount rules), the demo customers, the four vendors and their history, so the demos behave exactly as today. "Reset demo" calls POST /api/state/reset which re-seeds inside one transaction.
+
+State API (the browser stops being the source of truth):
+- GET /api/state returns the full state the JS already uses ({products, customers, suppliers, orders, pos, calls, ledger, threads, complaints, notifyList, sessions, seq, settings}) plus a revision number.
+- PUT /api/state with {revision, state}: saves in one transaction, writes audit_log rows for what changed, returns the new revision; 409 with the current state when the revision is stale (another tab, or an inventory sync happened).
+- Smaller endpoints for the hot paths: POST /api/orders, PATCH /api/products/<id>, POST /api/stock-movements, POST /api/ledger.
+- static/js/store.js keeps the same exported API (load, get, update, quiet, subscribe, reset, product, customer, thread) so no page module changes: load() becomes async (await it in app.js and the test pages), update()/quiet() save to the server debounced (300 ms), localStorage stays only as an offline cache, and the `storage` event plus a 10 s revision poll keep tabs in sync. If the server is unreachable, show "Offline: changes saved on this device" and retry.
+
+4. Product data matched from the shop's inventory software
+The shop already keeps items, prices and stock in its billing / inventory software (for example Tally, Vyapar, Marg or GoFrugal). Lalia's products, prices, cost and stock must match it.
+- services/inventory_sync.py reads an export from that software: CSV or XLSX file (INVENTORY_SOURCE=path, or an upload), or a JSON/REST endpoint (INVENTORY_SOURCE=https://…, with INVENTORY_API_KEY).
+- Column mapping in data/inventory_mapping.json, with defaults for common export headers: sku ← "Item Code"/"SKU"/"Barcode"; name ← "Item Name"/"Stock Item"/"Product"; category ← "Group"/"Category"; unit ← "Unit"/"UOM" (normalise Kgs/KG/kg → kg, Ltr/L → L, Nos/Pcs → nos, Pkt → packet); price ← "MRP"/"Selling Price"/"Sale Rate"; cost ← "Purchase Rate"/"Cost"; stock ← "Closing Stock"/"Qty"/"Stock".
+- Matching, in order: sku; Lalia product id; exact name; name or synonym after normalising case, spaces and punctuation; fuzzy match (same Levenshtein matcher as parser.js) only as a suggestion, never applied automatically.
+- Matched items update price, cost, stock (as an inventory_sync stock movement for the difference), category and unit, and keep Lalia's own fields (Tamil name, synonyms, sack/box sizes, discount rules).
+- Items in the inventory but not in Lalia are added with source='inventory', their name as the first synonym and an empty Tamil name, flagged "needs local names" in the Catalogue tab.
+- Lalia products missing from the inventory are listed, never deleted.
+- Unit mismatches (inventory says packet, Lalia says L) and price changes above 20% are not applied silently: they go into the run report for the shopkeeper to accept.
+- Runs: POST /api/inventory/sync (configured source), POST /api/inventory/import (file upload), GET /api/inventory/runs; optional automatic sync every INVENTORY_SYNC_MINUTES. Each run is one transaction and bumps the state revision so open pages reload.
+- Orders → Stock tab: "Sync from inventory" and "Import file" buttons, last sync time and source, and a report (matched / updated / added / unmatched / needs review) with Accept buttons.
+- Ship data/inventory_sample.csv exported in a Tally-like layout that matches the current Vel Mart catalogue (same items, prices and stock) so the demo works out of the box.
+
+5. A properly maintained API
+Every endpoint above (state, products, orders, stock movements, ledger, inventory, speech, health, webhooks) follows the same rules.
+- Versioning: all endpoints live under /api/v1/… (blueprint url_prefix). The current /api/transcribe, /api/translate, /api/health and /api/understand stay as aliases of their v1 versions, so stt.js and tests/test_api.py keep working, and they return a "Deprecation" header pointing at the v1 path. Breaking changes go to /api/v2; v1 is never changed in a breaking way.
+- Contract first: an OpenAPI 3.1 file (lalia/openapi.yaml) describes every endpoint, request body, response and error. It is served at /api/v1/openapi.json with a docs page at /api/docs (Swagger UI or Redoc from CDN). A test fails if a route exists that the spec does not describe, or the reverse.
+- Validation: request bodies are checked against schemas (pydantic v2 models in lalia/schemas/) before any service runs: types, required fields, ranges (qty > 0, rate ≥ 0, price ≥ 0), enums (unit, PO status, ledger type), string lengths and max list sizes. Unknown fields are rejected.
+- One error format everywhere: {"error": {"code": "validation_error", "message": "…", "details": [{"field": "lines[2].qty", "issue": "must be > 0"}], "request_id": "…"}}, with correct status codes: 400 bad input, 401/403 auth, 404 not found, 409 revision conflict, 413 too large, 422 business rule (e.g. "confirm needs every line priced"), 429 rate limited, 501 not configured, 502 provider failed. Never return a stack trace; log it with the request_id instead.
+- Consistent resources: plural nouns (/products, /orders, /purchase-orders, /ledger-entries, /inventory/sync-runs), GET list / GET one / POST create / PATCH update; no DELETE for records that the app keeps as history (cancel or reverse with a new entry instead). Lists support ?limit, ?cursor (cursor pagination), ?updated_since and simple filters (status, customer_id, vendor_id, product_id); responses are {"data": […], "next_cursor": …}. Timestamps in ISO 8601 UTC, money as numbers in rupees with 2 decimals, IDs as strings.
+- Concurrency and safety: PATCH and PUT need the current revision (If-Match header with an ETag, or "revision" in the body) and return 409 on a stale one. POST endpoints that create orders, ledger entries, stock movements or inventory sync runs accept an Idempotency-Key header, so a retried request on a bad network never creates a second bill or payment.
+- Auth: an API key per client (API_KEYS in .env, sent as "Authorization: Bearer …"), required for everything except /api/v1/health and the docs; the shop's own pages get a session cookie with CSRF protection on writes. Webhooks (WhatsApp, IVR) check the provider's signature. With no keys configured in development, the app logs a clear warning and allows local requests only.
+- Limits: per-key rate limits (Flask-Limiter), stricter on /transcribe and /translate because they cost money; request size limits per endpoint; CORS only for configured origins.
+- Observability: every response has an X-Request-ID; structured JSON logs (method, path, status, duration, key id, request id), never audio, API keys or full phone numbers; /api/v1/health reports database, migration version, last inventory sync and speech providers; /api/v1/metrics (optional) for request counts and latency.
+- Change management: CHANGELOG.md with an "API" section for every change; the spec's info.version follows semantic versioning; a contract test suite (tests/test_contract.py) calls each endpoint and validates the response against openapi.yaml.
+
+Run and deploy
+- requirements.txt: add openpyxl (XLSX import), pydantic (validation), Flask-Limiter (rate limits) and openapi-core or jsonschema (contract tests); nothing else needed for SQLite.
+- docker-compose.yml: a named volume for /app/data so the database survives restarts; pass INVENTORY_* variables. .env.example documents every new setting.
+- README: architecture diagram (browser → routes → services → repositories → SQLite; inventory software → inventory_sync), how to point it at the shop's inventory export, backup (copy data/lalia.db, or the /api/admin/backup download).
+
+Tests
+- Keep tests/test_api.py passing (mock speech providers as now).
+- Add tests/test_db.py (migrations run on an empty DB, seed matches the old demo data, reset), tests/test_state_api.py (GET/PUT, 409 on stale revision, audit rows written) and tests/test_inventory_sync.py (header mapping for CSV and XLSX, sku/name/synonym matching, new item added, missing item kept, unit mismatch and >20% price change held for review, stock movement written), each using a temporary database.
+- Add tests/test_api_rules.py: validation errors use the one error format, auth required (401 without a key), 409 on stale revision, a repeated Idempotency-Key returns the first result and creates nothing new, 429 after the rate limit, pagination cursors, old /api/* aliases still work with the Deprecation header. Add tests/test_contract.py (every route matches openapi.yaml).
+- The browser test pages (engine-test, vendor-test, docs-test, stt-test) still pass after awaiting store.load().

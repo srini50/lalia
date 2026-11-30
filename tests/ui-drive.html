@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8" /><title>Lalia UI walkthrough</title>
+<style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%}</style></head>
+<body>
+<iframe id="app"></iframe>
+<script>
+// Drives the real pages for screenshots (headless Chrome --screenshot):
+//   /tests/ui-drive.html?step=vendor-draft | vendor-confirmed | vendor-grn | vendor-guard | credit
+//                              | neg-confirm | neg-chat | neg-bill | supplier | customer-pay
+// Uses only clicks and typing, like a user would. Starts from fresh demo data.
+const step = new URLSearchParams(location.search).get('step') || 'vendor-draft';
+const f = document.getElementById('app');
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const go = url => new Promise(r => { f.onload = () => setTimeout(r, 400); f.src = url; });
+const D = () => f.contentDocument;
+const $ = s => D().querySelector(s);
+const click = el => { (typeof el === 'string' ? $(el) : el).click(); };
+const sc = async n => { click(`[data-sc="${n}"]`); await wait(80); };
+
+(async () => {
+  localStorage.clear();
+  if (step === 'stt-chat' || step === 'stt-vendor') {
+    // A line as it arrives from Whisper: provider, confidence, English translation, unclear part.
+    const store = await import('/static/js/store.js');
+    const engine = await import('/static/js/engine.js');
+    const ve = await import('/static/js/vendor-engine.js');
+    await store.load(); await store.reset();
+    if (step === 'stt-chat') {
+      engine.ensureGreeting('lakshmi');
+      const id = engine.handleUserInput('lakshmi', 'Rendu kilo thakkali, oru litre paal, anju muttai venum', { via: 'mic', provider: 'whisper', confidence: 0.64, unclear: ['anju muttai'] });
+      store.update(s => { s.sessions.lakshmi.messages.find(m => m.id === id).en = 'I need 2 kg of tomatoes, 1 litre of milk and 5 eggs.'; s.sessions.lakshmi.messages.forEach(m => { m.spoken = true; }); });
+      await go('/customer');
+    } else {
+      const id = ve.turn('murugan', 'Vendor', 'Vengayam 28, urulai 32, naalaikku kaalaila delivery', { via: 'mic', provider: 'wispr' });
+      store.update(s => { s.calls[0].turns.find(t => t.id === id).en = 'Onion 28, potato 32, delivery tomorrow morning.'; s.calls[0].turns.forEach(t => { t.spoken = true; }); });
+      await go('/');
+    }
+    return;
+  }
+  if (step.startsWith('vendor')) {
+    await go('/');
+    if (step === 'vendor-guard') { for (const n of [17, 18, 19]) await sc(n); return; }
+    const upto = step === 'vendor-draft' ? 9 : 10;
+    for (let n = 1; n <= upto; n++) await sc(n);
+    if (step === 'vendor-confirmed') { await sc(11); click('[data-potab="messages"]'); return; }
+    if (step === 'vendor-grn') { await sc(11); for (const n of [14, 15, 16]) await sc(n); }
+    return;
+  }
+  if (step === 'credit') {
+    await go('/credit-book');
+    click('[data-cb-demo]');
+    return;
+  }
+  if (step === 'customer-pay') {
+    await go('/customer');
+    click('[data-scenario="a"]'); await wait(80);
+    click('[data-scenario="k"]'); await wait(80);
+    click('[data-scenario="k"]'); await wait(80);
+    const kadan = [...D().querySelectorAll('.act')].find(b => /kadan/i.test(b.textContent) && !b.disabled);
+    click(kadan);
+    return;
+  }
+  // Negotiations
+  await go('/negotiations');
+  if (step === 'supplier') { click('[data-ntab="supplier"]'); return; }
+  const hostel = [...D().querySelectorAll('.th-item')].find(b => b.textContent.includes('5 items'));
+  click(hostel); await wait(100);
+  const inp = $('#negAmount');
+  inp.value = 'pathimoonu aayirathu ainootri';
+  inp.dispatchEvent(new f.contentWindow.Event('input', { bubbles: true }));
+  click('[data-neg="review"]'); await wait(150);
+  if (!$('[data-neg="send"]')) throw new Error(`No confirm strip. Toast: "${$('#toast')?.textContent}", input: "${$('#negAmount')?.value}", selected: ${$('.th-item.on')?.dataset.thread}`);
+  if (step === 'neg-confirm') return;
+  click('[data-neg="send"]'); await wait(150);
+  await go('/customer');
+  click('[data-cust="hostel"]'); await wait(200);
+  if (step === 'neg-chat') return;
+  const acc = [...D().querySelectorAll('.act.primary')].filter(b => !b.disabled && /seri|accept/i.test(b.textContent)).pop();
+  click(acc); await wait(200);
+  await go('/orders');
+  const card = [...D().querySelectorAll('.ocard')].find(c => c.textContent.includes('Sri Murugan'));
+  click(card.querySelector('[data-bill]'));
+})().catch(e => { document.title = 'ERROR'; document.body.insertAdjacentHTML('afterbegin', `<pre id="err">${e.stack}</pre>`); });
+</script>
+</body>
+</html>

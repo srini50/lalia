@@ -1,0 +1,44 @@
+{% extends 'base.html' %}
+{% block content %}
+    <section class="view cb-view" id="creditView" aria-label="Credit Book">
+      <div class="dash-head">
+        <div>
+          <p class="eyebrow">Kadan &amp; payables</p>
+          <h1>Credit Book</h1>
+          <p class="muted">Customer credit and vendor payables, with due dates. Every entry keeps the words that created it.</p>
+        </div>
+      </div>
+
+      <div class="stats cb-stats" id="cbStats"></div>
+
+      <section class="cb-voice card-surface" aria-label="Record by voice">
+        <div class="cb-voice-row">
+          <div class="cb-voice-text">
+            <h3><i class="wi-whisper" aria-hidden="true"></i> Record a payment by voice</h3>
+            <p class="muted">Say who and how much: “Murugan Traders-ku rendaayiram UPI-la kuduthachu” or “Lakshmi paati 500 kuduthanga”. Lalia reads it back before anything is posted.</p>
+          </div>
+          <form id="cbForm" class="rec-form" autocomplete="off">
+            <input id="cbText" type="text" placeholder="Type or hold the mic…" aria-label="Payment, in words" />
+            <button type="submit" class="send-btn" aria-label="Check"><i class="bi bi-send-fill"></i></button>
+          </form>
+          <button type="button" class="mic-big" id="cbMic" aria-label="Hold to talk"><i class="wi-whisper" aria-hidden="true"></i></button>
+        </div>
+        <div class="chips cb-demos" id="cbDemos"></div>
+        <div id="cbProposal"></div>
+      </section>
+
+      <div class="cb-wrap">
+        <div class="cb-lists">
+          <section class="card-surface cb-list">
+            <h3><i class="bi bi-people"></i> Customers · kadan</h3>
+            <div id="cbCustomers"></div>
+          </section>
+          <section class="card-surface cb-list">
+            <h3><i class="bi bi-truck"></i> Vendors · payables</h3>
+            <div id="cbVendors"></div>
+          </section>
+        </div>
+        <section class="card-surface cb-ledger" id="cbLedger" aria-label="Ledger"></section>
+      </div>
+    </section>
+{% endblock %}

@@ -1,0 +1,20 @@
+Who benefits and roughly how many:
+- Pilot at Vel Mart: the owner and staff, about [X] customers who order daily by phone or WhatsApp (including elderly customers, hostels and messes), and about [X] regular vendors.
+- Tamil Nadu next: hundreds of thousands of kirana shops, vegetable vendors and pharmacies work the same way, each serving hundreds of households.
+- India: about 12–13 million kirana stores. With Telugu, Malayalam, Hindi and Kannada added, tens of millions of households that already order by voice could use Lalia without changing their habits.
+
+What changes for them:
+- Customers, especially elderly people, keep ordering by voice in their own language. They get a spoken read-back, a clear bill and reminders for regular items, with no English typing and fewer wrong or missed items.
+- Shopkeepers stop writing orders and calculating bills by hand. Every customer order and vendor call becomes a checked record: bill, purchase order, goods received note and credit entry. Kadan and vendor payables move out of the notebook.
+- Vendors get written confirmation of every phone order, so there are fewer disputes over rates, quantities and short deliveries.
+
+How we'd know it worked (8–12 week pilot at Vel Mart):
+- Order errors (wrong or missed items, wrong quantities or rates) fall by at least 50% compared with handwritten orders.
+- The owner saves 1–2 hours a day on order-taking, billing and checking deliveries.
+- At least 90% of items are understood correctly the first time.
+- Vendor disputes fall, and every delivery is checked against its purchase order.
+- Overdue kadan falls, and complaints are closed within 24 hours.
+- At least 60% of regular voice-order customers, including elderly ones, still use Lalia after a month.
+
+Main risk:
+Speech recognition may get Tamil and Tanglish wrong in real conditions: market noise, phone-call audio, local slang, and numbers that sound alike (ezhu 7 / ezhupathu 70). One wrong order costs the shop money and the customer's trust. To reduce this, nothing is confirmed without a spoken read-back and an explicit "yes"; unclear words are asked about, never guessed; unusual rates or quantities are flagged against history; the original audio is kept as proof; Lalia learns Vel Mart's own product names and vendor slang; and Whisper takes over if Wispr fails. Smaller risks are the cost of speech and translation services per order and older customers' trust in a new system, handled by keeping the shopkeeper in the loop and letting customers keep ordering the way they do today.

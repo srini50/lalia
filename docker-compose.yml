@@ -1,0 +1,48 @@
+# Start:  docker compose up --build      then open http://localhost:3000
+# No .env file or keys are needed. To enable Wispr Flow / Whisper / translation, API keys or the
+# inventory sync, copy .env.example to .env and fill in what you have (Compose reads .env).
+services:
+  lalia:
+    build: .
+    image: lalia:latest
+    ports:
+      - "3000:3000"
+    volumes:
+      - lalia-data:/app/data          # SQLite database survives restarts and rebuilds
+    environment:
+      # Speech
+      - STT_PROVIDERS=${STT_PROVIDERS:-wispr,whisper}
+      - STT_LANGUAGES=${STT_LANGUAGES:-ta,en}
+      - WISPR_API_KEY=${WISPR_API_KEY:-}
+      - WISPR_URL=${WISPR_URL:-https://platform-api.wisprflow.ai/api/v1/dash/api}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      - WHISPER_MODEL=${WHISPER_MODEL:-whisper-1}
+      - WHISPER_LANGUAGE=${WHISPER_LANGUAGE:-}
+      - TRANSLATE_MODEL=${TRANSLATE_MODEL:-gpt-4o-mini}
+      - STT_TIMEOUT=${STT_TIMEOUT:-30}
+      - LLM_PARSER_URL=${LLM_PARSER_URL:-}
+      # Database and inventory software
+      - DATABASE_URL=${DATABASE_URL:-sqlite:///data/lalia.db}
+      - INVENTORY_SOURCE=${INVENTORY_SOURCE:-}
+      - INVENTORY_FORMAT=${INVENTORY_FORMAT:-}
+      - INVENTORY_API_KEY=${INVENTORY_API_KEY:-}
+      - INVENTORY_SYNC_MINUTES=${INVENTORY_SYNC_MINUTES:-0}
+      - INVENTORY_PRICE_REVIEW_PCT=${INVENTORY_PRICE_REVIEW_PCT:-20}
+      - SHOP_UTC_OFFSET_MINUTES=${SHOP_UTC_OFFSET_MINUTES:-330}
+      # API
+      - API_KEYS=${API_KEYS:-}
+      - SECRET_KEY=${SECRET_KEY:-}
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
+      - RATE_LIMIT_DEFAULT=${RATE_LIMIT_DEFAULT:-600 per minute}
+      - RATE_LIMIT_SPEECH=${RATE_LIMIT_SPEECH:-30 per minute}
+      - TRUST_PROXY=${TRUST_PROXY:-false}
+      - LOG_FORMAT=${LOG_FORMAT:-json}
+      # Webhooks
+      - WHATSAPP_APP_SECRET=${WHATSAPP_APP_SECRET:-}
+      - WHATSAPP_VERIFY_TOKEN=${WHATSAPP_VERIFY_TOKEN:-}
+      - IVR_WEBHOOK_SECRET=${IVR_WEBHOOK_SECRET:-}
+    restart: unless-stopped
+
+volumes:
+  lalia-data:

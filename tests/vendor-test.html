@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8" /><title>Lalia vendor desk tests</title></head>
+<body>
+<pre id="out">running…</pre>
+<script type="module">
+// Headless checks for vendor calls: the spec's step-by-step script, corrections,
+// versions, acknowledgement/dispute, delivery check, credit book and the guards.
+import * as store from '/static/js/store.js';
+import * as ve from '/static/js/vendor-engine.js';
+import { liveLines, poTotal, balanceInfo, lastPaid } from '/static/js/purchasing.js';
+
+const out = [];
+let pass = 0, fail = 0;
+const log = (...a) => out.push(a.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
+const check = (name, cond, detail) => { if (cond) { pass++; log('PASS', name); } else { fail++; log('FAIL', name, detail ?? ''); } };
+
+try {
+  await store.load();
+  await store.reset();
+  const S = () => store.get();
+  const M = 'murugan';
+  const call = () => ve.currentCall(M);
+  const lastLalia = (c = call()) => c.turns.filter(t => t.speaker === 'Lalia').pop()?.text || '';
+  const line = (po, pid) => po.lines.find(l => l.productId === pid && !l.removed);
+  const openQs = c => ve.openQuestions(c || call());
+
+  check('seed: 4 vendors, past POs, last onion rate ₹28', S().suppliers.length === 4 && S().pos.length >= 14 && lastPaid(S(), 'onion', M)?.rate === 28, lastPaid(S(), 'onion', M));
+
+  // 1. Shop speaks
+  ve.turn(M, 'Shop', 'Murugan Traders, 50 kilo vengayam, 25 kilo urulai, rate enna?', { via: 'demo' });
+  let po = ve.currentPO(M);
+  log('1 →', po && liveLines(po).map(l => [l.productId, l.qty, l.rate]), '|', lastLalia());
+  check('1) draft: onion 50 kg, potato 25 kg, no rates yet', po && line(po, 'onion')?.qty === 50 && line(po, 'potato')?.qty === 25 && line(po, 'onion').rate == null);
+
+  // 3. Vendor replies (no commas, as speech recognition gives it)
+  ve.turn(M, 'Vendor', 'Vengayam 28 urulai 32 naalaikku kaalaila delivery', { via: 'demo' });
+  log('3 →', lastLalia());
+  check('3) rates 28 / 32 and delivery tomorrow morning', line(po, 'onion').rate === 28 && line(po, 'potato').rate === 32 && po.delivery?.slot === 'morning' && po.delivery.offset === 1, po.delivery);
+  check('4) read-back: "Onion 50 kg × ₹28 = ₹1,400 … Total ₹2,200 … Correct?"', /Onion 50 kg × ₹28 = ₹1,400\. Potato 25 kg × ₹32 = ₹800\. Total ₹2,200\. Delivery tomorrow morning\. Correct\?/.test(lastLalia()), lastLalia());
+
+  // 5. Corrections by voice
+  ve.turn(M, 'Shop', 'Vengayam 40 kilo dhaan', { via: 'demo' });
+  check('5a) "Vengayam 40 kilo dhaan" → onion 40 kg, logged', line(po, 'onion').qty === 40 && po.log.some(e => e.field === 'qty' && e.from === 50 && e.to === 40 && e.by === 'Shop'), po.log);
+  check('5a) read back again with the change', /Updated: Onion 50 kg → 40 kg/.test(lastLalia()), lastLalia());
+  ve.turn(M, 'Shop', 'rate 26 nu sonnaru', { via: 'demo' });
+  check('5b) "rate 26 nu sonnaru" → onion ₹26 (the item being discussed)', line(po, 'onion').rate === 26 && line(po, 'potato').rate === 32);
+  ve.turn(M, 'Shop', 'urulai remove pannu', { via: 'demo' });
+  check('5c) "urulai remove pannu" → potato removed, onion untouched', !line(po, 'potato') && po.lines.find(l => l.productId === 'potato').removed && line(po, 'onion').qty === 40);
+  ve.turn(M, 'Shop', 'add 10 kilo inji', { via: 'demo' });
+  check('5d) "add 10 kilo inji" → ginger 10 kg, rate pending', line(po, 'ginger')?.qty === 10 && line(po, 'ginger').rate == null, lastLalia());
+  // 6. Counter-offer
+  ve.turn(M, 'Vendor', 'Inji 125', { via: 'demo' });
+  ve.turn(M, 'Shop', 'Inji 115 ku tharuviya?', { via: 'demo' });
+  check('6) shop counter-offer is an ask, rate unchanged', line(po, 'ginger').rate === 125 && line(po, 'ginger').ask === 115);
+  ve.turn(M, 'Vendor', '120 final', { via: 'demo' });
+  check('6) vendor "120 final" → ₹120; ladder 125 → 115 (ask) → 120', line(po, 'ginger').rate === 120 && line(po, 'ginger').ladder.map(x => x.rate).join(',') === '125,115,120', line(po, 'ginger').ladder);
+  log('6 →', lastLalia());
+
+  // 7. Confirm
+  ve.turn(M, 'Shop', 'Seri, confirm', { via: 'demo' });
+  log('7 →', lastLalia());
+  check('7) locked v1, total ₹2,240, vendor message sent', po.status === 'Confirmed' && po.version === 1 && poTotal(po) === 2240 && po.messages.length === 1 && po.ack.status === 'pending', [po.status, poTotal(po)]);
+  check('7) vendor message text + Tamil voice', /Vengayam 40 kg × ₹26 = ₹1,040/.test(po.messages[0].text) && /வணக்கம்/.test(po.messages[0].say), po.messages[0]);
+  // 8. Acknowledge
+  ve.vendorReply(po.id, 'OK, anuppuren', { via: 'demo' });
+  check('8) "OK, anuppuren" → acknowledged', po.status === 'Acknowledged' && po.ack.status === 'acked');
+  // After confirmation: change → v2
+  ve.turn(M, 'Shop', 'Inji 8 kilo dhaan', { via: 'demo' });
+  check('after confirm: change starts v2 (Revising)', po.status === 'Revising' && line(po, 'ginger').qty === 8, po.status);
+  ve.turn(M, 'Shop', 'confirm', { via: 'demo' });
+  check('v2 locked, v1 kept, vendor re-notified', po.version === 2 && po.versions.length === 2 && po.versions[0].total === 2240 && po.versions[1].total === 1000 + 40 + 960 - 0 && po.messages.filter(m => m.from === 'Shop').length === 2, po.versions.map(v => v.total));
+  // Dispute reopens only that line
+  ve.vendorReply(po.id, 'Inji 120 illa, 130', { via: 'demo' });
+  const dq = openQs().pop();
+  check('dispute: only ginger reopened, question asked', po.status === 'Disputed' && line(po, 'ginger').dispute?.to === 130 && !line(po, 'onion').dispute && dq, lastLalia());
+  ve.command(call().id, dq.id, dq.actions[0].cmd);
+  check('dispute accepted → v3 at ₹130, re-notified', po.version === 3 && line(po, 'ginger').rate === 130 && po.ack.status === 'pending', [po.version, line(po, 'ginger').rate]);
+
+  // 9–10. Delivery check
+  ve.grnStart(po.id);
+  ve.grnSpeak(po.id, 'Vengayam 38 kilo dhaan vandhuchu, oru moota azhugi', { via: 'demo' });
+  const g = po.grn.lines[line(po, 'onion').lid];
+  check('9) onion 38 kg arrived, 1 sack (10 kg) damaged', g.received === 38 && g.damaged === 10, g);
+  ve.grnSpeak(po.id, 'inji full-a vandhuchu', { via: 'demo' });
+  ve.grnSpeak(po.id, 'bill la vengayam 28', { via: 'demo' });
+  const rep = ve.grnReport(po);
+  log('report →', rep.rows.map(r => [r.l.productId, r.received, r.damaged, r.accepted, r.billQty, r.billRate, r.issues]), rep.billed, rep.payable, rep.creditNote);
+  check('9) bill check: onion billed ₹28 vs agreed ₹26; credit note', rep.payable === 28 * 26 + 8 * 130 && rep.billed === 40 * 28 + 8 * 130 && rep.creditNote === 2160 - 1768, rep);
+  const stock0 = store.product('onion').stock;
+  ve.postGRN(po.id);
+  const vb = balanceInfo(S(), 'vendor', M);
+  check('10) stock, cost and payable updated; credit note in ledger', store.product('onion').stock === stock0 + 28 && store.product('onion').cost === 26 && po.status === 'Received' &&
+    S().ledger.some(e => e.type === 'credit-note' && e.amount === 392), vb);
+
+  // Guards
+  ve.startCall(M);
+  ve.turn(M, 'Shop', 'Murugan, ezhu kilo vengayam', { via: 'demo' });
+  log('confuse →', lastLalia());
+  check('confusable: "ezhupathu (70) or ezhu (7)?"', /ezhupathu \(70\) or ezhu \(7\)/.test(lastLalia()), lastLalia());
+  const cq = openQs().pop();
+  ve.command(call().id, cq.id, cq.actions[0].cmd);
+  check('answer 70 → onion 70 kg', line(ve.currentPO(M), 'onion').qty === 70);
+  ve.turn(M, 'Vendor', 'vengayam 38', { via: 'demo' });
+  log('sanity →', lastLalia());
+  check('sanity: rate far above last time is questioned', /rate ₹38, last time ₹26/.test(lastLalia()), lastLalia());
+  const sq = openQs().pop();
+  ve.turn(M, 'Shop', 'seri', { via: 'demo' });
+  check('"seri" answers the newest question (not a confirm)', sq.done && ve.currentPO(M).status === 'Draft' && line(ve.currentPO(M), 'onion').okRate === 38);
+  ve.turn(M, 'Shop', '50 kilo vengayam 20 kilo vengayam', { via: 'demo' });
+  ve.turn(M, 'Shop', 'thakkali 300 kilo', { via: 'demo' });
+  log('dup/10x →', ve.openQuestions(call()).map(t => t.text));
+  check('duplicate in one call merged and confirmed (70 kg)', ve.openQuestions(call()).some(t => /said twice/.test(t.text)) && line(ve.currentPO(M), 'onion').qty === 70);
+  check('quantity 10× usual is questioned', ve.openQuestions(call()).some(t => /× your usual/.test(t.text)));
+  ve.turn('kaveri', 'Shop', 'Kaveri, rendu moota arisi', { via: 'demo' });
+  const kp = ve.currentPO('kaveri');
+  check('sack → kg: 2 sacks = 50 kg rice, confirmed', line(kp, 'rice')?.qty === 50 && ve.openQuestions(ve.currentCall('kaveri')).some(t => /2 sacks = 50 kg/.test(t.text)), lastLalia(ve.currentCall('kaveri')));
+  ve.turn('selvam', 'Shop', 'Selvam, 60 paal', { via: 'demo' });
+  check('litre vs packet asked for milk', ve.openQuestions(ve.currentCall('selvam')).some(t => /litres or 60 packets/.test(t.text)), lastLalia(ve.currentCall('selvam')));
+  ve.turn('balaji', 'Shop', 'Balaji, 10 packet biskat, 5 kilo zxqv', { via: 'demo' });
+  const bp = ve.currentPO('balaji');
+  check('noisy: understood line kept, unknown flagged red, repeat only that part', line(bp, 'biscuits')?.qty === 10 && bp.lines.some(l => l.status === 'unknown' && l.raw === 'zxqv') && /only that part/.test(ve.openQuestions(ve.currentCall('balaji')).map(t => t.text).join(' ')), bp.lines);
+  ve.turn('balaji', 'Shop', 'confirm', { via: 'demo' });
+  check('nothing confirmed while a line is unclear', bp.status === 'Draft' && /Can't confirm yet/.test(lastLalia(ve.currentCall('balaji'))), lastLalia(ve.currentCall('balaji')));
+
+  // Credit book by voice
+  const pv = ve.parseLedgerSpeech('Murugan Traders ku rendaayiram UPI la kuduthachu');
+  check('ledger voice: vendor payment ₹2,000 by UPI', pv.party === 'vendor' && pv.partyId === M && pv.amount === 2000 && pv.method === 'UPI' && pv.type === 'payment', pv);
+  const pc = ve.parseLedgerSpeech('Lakshmi paati 500 kuduthanga');
+  check('ledger voice: customer receipt ₹500', pc.party === 'customer' && pc.partyId === 'lakshmi' && pc.amount === 500 && pc.type === 'receipt', pc);
+  const ph = ve.parseLedgerSpeech('Sri Murugan Hostel 1200 kadan');
+  check('"Murugan Hostel" is the customer, not Murugan Traders', ph.partyId === 'hostel' && ph.type === 'sale', ph);
+  const before = balanceInfo(S(), 'vendor', M).balance;
+  ve.postLedger(pv, { text: 'Murugan Traders ku rendaayiram UPI la kuduthachu', via: 'mic' });
+  check('payment reduces payable', balanceInfo(S(), 'vendor', M).balance === before - 2000);
+} catch (e) {
+  fail++;
+  log('ERROR', e.message, e.stack);
+}
+log(`\n${pass} passed, ${fail} failed`);
+document.getElementById('out').textContent = out.join('\n');
+</script>
+</body>
+</html>

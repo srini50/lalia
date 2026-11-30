@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inventory sync UI walkthrough</title>
+<style>body{margin:0}iframe{width:1400px;height:1000px;border:0}pre{position:fixed;bottom:0;right:0;background:#fff;max-width:600px;font-size:11px}</style>
+</head>
+<body>
+<iframe id="f" src="/orders"></iframe>
+<pre id="out">pending</pre>
+<script type="module">
+// Orders → Stock: import an edited copy of data/inventory_sample.csv through the file input and
+// check the report (a price jump held for review, a new item added), then accept it.
+const f = document.getElementById('f');
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const out = [];
+let pass = 0, fail = 0;
+const check = (name, ok, detail) => { ok ? pass++ : fail++; out.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' ' + (detail ?? '')}`); };
+await new Promise(r => f.addEventListener('load', r, { once: true }));
+await wait(1500);
+const D = f.contentDocument;
+const csrf = (D.cookie.match(/lalia_csrf=([^;]+)/) || [])[1];
+await fetch('/api/v1/state/reset', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': decodeURIComponent(csrf) }, body: '{}' });
+f.contentWindow.location.reload();
+await new Promise(r => f.addEventListener('load', r, { once: true }));
+await wait(1500);
+const d = f.contentDocument;
+d.querySelector('[data-tab="stock"]').click();
+await wait(300);
+check('panel shown', !!d.querySelector('#invPanel .inv-head'));
+let text = await (await fetch('/static/../data/inventory_sample.csv').catch(() => null))?.text?.();
+if (!text || !text.includes('Item Code')) {
+  text = 'Item Code,Stock Item,Group,Closing Stock,Unit,Purchase Rate,MRP\nVM1020,Rice (Ponni),Grains,500,Kgs,40.00,60.00\nVM1001,Tomato,Vegetables,58,Kgs,32.00,40.00\n';
+}
+text += 'NEW-77,Ragi Flour 1kg,Grains,20,Pkt,48.00,62.00\n';
+const file = new File([text], 'tally-export.csv', { type: 'text/csv' });
+const dt = new DataTransfer();
+dt.items.add(file);
+const input = d.querySelector('#invFile');
+input.files = dt.files;
+input.dispatchEvent(new Event('change', { bubbles: true }));
+for (let i = 0; i < 40 && !d.querySelector('#invPanel .inv-review'); i++) await wait(150);
+const panel = d.querySelector('#invPanel').innerText;
+check('report: price change held', /Price changes by 30%/.test(panel), panel.slice(0, 300));
+check('report: one added', /1\s*added/.test(panel), panel.slice(0, 300));
+const s = (await (await fetch('/api/v1/state')).json()).state;
+check('new item in state, needs local names', s.products.some(p => p.name === 'Ragi Flour 1kg' && p.needsLocalNames));
+d.querySelector('#invPanel [data-inv="accept"]').click();
+for (let i = 0; i < 40 && d.querySelector('#invPanel .inv-review'); i++) await wait(150);
+const rice = (await (await fetch('/api/v1/products/rice')).json());
+check('accepted price applied', rice.price === 60, rice.price);
+d.querySelector('[data-tab="catalogue"]').click();
+await wait(300);
+check('catalogue flags new item', /needs local names/i.test(d.querySelector('#catTable').innerText));
+d.querySelector('[data-tab="stock"]').click();
+out.push(`${pass} passed, ${fail} failed`);
+document.getElementById('out').textContent = out.join('\n');
+</script>
+</body>
+</html>

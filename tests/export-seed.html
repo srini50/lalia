@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Export demo seed</title>
+<!-- Used by tools/build_seed.py: builds the demo state with a fixed clock
+     (?shift=1 moves "now" by one minute, so the script can tell timestamps relative
+     to "now" from those relative to midnight). -->
+<script>
+  const RealDate = Date;
+  const midnight = new RealDate(2026, 0, 15, 0, 0, 0, 0).getTime();
+  const shift = new URLSearchParams(location.search).get('shift') === '1' ? 60000 : 0;
+  const FIXED = midnight + 12 * 3600000 + shift;
+  class FakeDate extends RealDate {
+    constructor(...a) { if (a.length === 0) super(FIXED); else super(...a); }
+    static now() { return FIXED; }
+  }
+  window.Date = FakeDate;
+  window.SEED_CLOCK = { midnight, now: FIXED };
+</script>
+</head>
+<body>
+<pre id="out">pending</pre>
+<script type="module">
+import { localSeed } from '/static/js/store.js';
+import { SEED_PRODUCTS } from '/static/js/catalogue.js';
+const out = { clock: window.SEED_CLOCK, state: localSeed(), products: SEED_PRODUCTS };
+document.getElementById('out').textContent = JSON.stringify(out);
+</script>
+</body>
+</html>

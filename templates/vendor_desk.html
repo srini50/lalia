@@ -1,0 +1,61 @@
+{% extends 'base.html' %}
+{% block content %}
+    <section class="view vd-view" id="vendorView" aria-label="Vendor Desk">
+      <div class="dash-head">
+        <div>
+          <p class="eyebrow">Purchasing · voice to written record</p>
+          <h1>Vendor Desk</h1>
+          <p class="muted" id="vdDate"></p>
+        </div>
+        <div class="head-actions">
+          <button class="btn-ghost" data-vd="summary-pdf"><i class="bi bi-file-earmark-pdf"></i> Today's purchase summary</button>
+        </div>
+      </div>
+
+      <div class="stats vd-stats" id="vdStats"></div>
+
+      <div class="vd-wrap">
+        <aside class="vd-side" aria-label="Vendors">
+          <div class="vd-vendors" id="vdVendors"></div>
+          <div class="vd-side-panel" id="vdPending"></div>
+        </aside>
+
+        <section class="vd-call card-surface" aria-label="Call">
+          <header class="vd-call-head" id="vdCallHead"></header>
+          <div class="seg-tabs" role="tablist">
+            <button class="seg-tab active" data-vtab="call" role="tab"><i class="bi bi-telephone"></i> Call</button>
+            <button class="seg-tab" data-vtab="history" role="tab"><i class="bi bi-clock-history"></i> History</button>
+            <button class="seg-tab" data-vtab="rates" role="tab"><i class="bi bi-bar-chart-line"></i> Rates</button>
+          </div>
+
+          <div class="vtab" id="vtab-call">
+            <div class="transcript" id="vdTranscript" aria-live="polite"></div>
+            <div class="recorder">
+              <div class="speaker-toggle" role="radiogroup" aria-label="Who is speaking">
+                <span class="muted">Speaking</span>
+                <button type="button" role="radio" data-speaker="Shop" class="on" aria-checked="true"><i class="bi bi-shop"></i> Shop</button>
+                <button type="button" role="radio" data-speaker="Vendor" aria-checked="false"><i class="bi bi-truck"></i> Vendor</button>
+                <label class="check small"><input type="checkbox" id="vdAlternate" checked /> switch after each line</label>
+              </div>
+              <div class="rec-row">
+                <form id="vdForm" class="rec-form" autocomplete="off">
+                  <input id="vdText" type="text" placeholder="Type what was said, or hold the mic…" aria-label="What was said" />
+                  <button type="submit" class="send-btn" aria-label="Add to transcript"><i class="bi bi-send-fill"></i></button>
+                </form>
+                <button type="button" class="mic-big" id="vdMic" aria-label="Hold to talk"><i class="wi-whisper" aria-hidden="true"></i></button>
+              </div>
+              <p class="rec-hint" id="vdHint">Hold the mic (or tap to start and stop). Lalia labels each line with the speaker.</p>
+            </div>
+            <details class="scenario-box" open>
+              <summary><i class="bi bi-collection-play"></i> Demo scenarios <span class="muted">· tap to play a line of the call</span></summary>
+              <div id="vdScenarios"></div>
+            </details>
+          </div>
+          <div class="vtab" id="vtab-history" hidden></div>
+          <div class="vtab" id="vtab-rates" hidden></div>
+        </section>
+
+        <section class="vd-po card-surface" id="vdPO" aria-label="Purchase order"></section>
+      </div>
+    </section>
+{% endblock %}

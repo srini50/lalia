@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% block content %}
+    <section class="view neg-view" id="negView" aria-label="Negotiations">
+      <div class="dash-head">
+        <div>
+          <p class="eyebrow">Price discussions</p>
+          <h1>Negotiations &amp; offers</h1>
+          <p class="muted">Every price discussion with customers and suppliers. Each amount is shown and spoken, so both sides hear the same number.</p>
+        </div>
+        <div class="dash-tabs" role="tablist">
+          <button class="ntab-btn active" data-ntab="customer"><i class="bi bi-people"></i> Customers</button>
+          <button class="ntab-btn" data-ntab="supplier"><i class="bi bi-truck"></i> Suppliers</button>
+        </div>
+      </div>
+
+      <div class="stats neg-stats" id="negStats"></div>
+
+      <div class="neg-wrap">
+        <aside class="neg-list" aria-label="Threads">
+          <div class="neg-tools">
+            <input type="search" id="negSearch" placeholder="Search customer, product, date or status…" aria-label="Search threads" />
+            <div class="fchips" id="negFilters"></div>
+            <button class="btn-primary sm block" id="newSupplierBtn" data-action="new-supplier" hidden><i class="bi bi-plus-lg"></i> New supplier negotiation</button>
+          </div>
+          <div class="thread-list" id="threadList"></div>
+        </aside>
+        <section class="neg-thread" id="threadPane" aria-live="polite"></section>
+        <aside class="neg-info" id="infoPane" aria-label="Who you are talking to"></aside>
+      </div>
+    </section>
+
+    <dialog id="supplierDialog" class="dialog">
+      <form id="supplierForm" class="product-form" method="dialog">
+        <h2>New supplier negotiation</h2>
+        <div class="grid2">
+          <label>Supplier<select id="supSupplier"></select></label>
+          <label hidden>New supplier name<input name="newName" /></label>
+          <label>Item<select id="supProduct"></select></label>
+          <label>Quantity<input name="qty" type="number" step="0.5" min="0" value="50" required /></label>
+          <label>Quoted rate ₹ per unit
+            <span class="with-mic"><input name="rate" type="number" step="0.01" min="0" required />
+              <button type="button" class="mini mic" data-sup-mic title="Record the quote by voice" aria-label="Record the quote by voice"><i class="wi-whisper" aria-hidden="true"></i></button></span>
+          </label>
+          <label>Delivery date<input name="delivery" type="date" /></label>
+        </div>
+        <p class="muted small" id="supHeard"></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button type="button" class="btn-ghost" data-action="close-dialog">Cancel</button>
+          <button type="submit" class="btn-primary">Open negotiation</button>
+        </div>
+      </form>
+    </dialog>
+{% endblock %}

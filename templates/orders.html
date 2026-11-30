@@ -1,0 +1,60 @@
+{% extends 'base.html' %}
+{% block content %}
+    <section class="view dash-view" id="dashboardView" aria-label="Orders">
+      <div class="dash-head no-print">
+        <div>
+          <p class="eyebrow">Customer orders</p>
+          <h1>Orders, bills &amp; stock</h1>
+          <p class="muted" id="dashDate"></p>
+        </div>
+        <div class="dash-tabs" role="tablist">
+          <button class="tab-btn active" data-tab="board">Live orders</button>
+          <button class="tab-btn" data-tab="stock">Stock</button>
+          <button class="tab-btn" data-tab="catalogue">Catalogue</button>
+        </div>
+      </div>
+
+      <div class="stats no-print" id="stats"></div>
+
+      <div class="tab-pane" id="tab-board">
+        <div class="board-wrap">
+          <div class="board" id="board"></div>
+          <aside class="rail">
+            <section class="rail-panel">
+              <h3><i class="bi bi-arrow-left-right"></i> Negotiations</h3>
+              <div id="negSummary"></div>
+            </section>
+            <section class="rail-panel">
+              <h3><i class="bi bi-chat-square-heart"></i> Complaints</h3>
+              <div id="complaintList"></div>
+            </section>
+            <section class="rail-panel">
+              <h3><i class="bi bi-bell"></i> Restock notify &amp; enquiries</h3>
+              <div id="notifyList"></div>
+            </section>
+          </aside>
+        </div>
+      </div>
+
+      <div class="tab-pane" id="tab-stock" hidden>
+        <section class="inv-card" id="invPanel" aria-label="Inventory software sync"></section>
+        <div class="table-card">
+          <div class="table-tools">
+            <input type="search" id="stockSearch" placeholder="Search products…" />
+            <label class="check"><input type="checkbox" id="lowOnly" /> Low stock only</label>
+          </div>
+          <div class="table-scroll"><table class="data" id="stockTable"></table></div>
+        </div>
+      </div>
+
+      <div class="tab-pane" id="tab-catalogue" hidden>
+        <div class="table-card">
+          <div class="table-tools">
+            <input type="search" id="catSearch" placeholder="Search name or local name…" />
+            <button class="btn-primary" data-action="new-product"><i class="bi bi-plus-lg"></i> Add product</button>
+          </div>
+          <div class="table-scroll"><table class="data" id="catTable"></table></div>
+        </div>
+      </div>
+    </section>
+{% endblock %}

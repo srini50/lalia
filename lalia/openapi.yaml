@@ -1,0 +1,1009 @@
+openapi: 3.1.0
+info:
+  title: Lalia API
+  version: 1.0.0
+  summary: Voice-first ordering, purchasing and credit book for a neighbourhood store.
+  description: |
+    Rules every endpoint follows:
+
+    * **Versioning**: everything lives under `/api/v1`. v1 never changes in a breaking way; breaking
+      changes go to `/api/v2`. The pre-v1 paths (`/api/health`, `/api/transcribe`, `/api/translate`,
+      `/api/understand`, `/webhook/*`) are aliases that answer with `Deprecation: true` and a
+      `Link: <…>; rel="successor-version"` header.
+    * **Auth**: `Authorization: Bearer <key>` (keys in `API_KEYS`). The shop's own pages use a session
+      cookie and send `X-CSRF-Token` on writes. With no keys configured, requests from this machine
+      are allowed (development). Health and these docs are public. Webhooks check the provider signature.
+    * **Errors**: always `{"error": {"code", "message", "details": [{"field", "issue"}], "request_id"}}`.
+    * **Lists**: `?limit` (1–200), `?cursor`, `?updated_since` and filters → `{"data": [...], "next_cursor"}`.
+    * **Concurrency**: PATCH/PUT need the current revision (`If-Match` with the ETag, or `revision` in the body);
+      a stale one is 409. POSTs that create records accept `Idempotency-Key`.
+    * Timestamps are ISO 8601 UTC, money is rupees with 2 decimals, IDs are strings. Every response has `X-Request-ID`.
+  license:
+    name: MIT
+servers:
+  - url: /
+tags:
+  - name: State
+  - name: Products
+  - name: Orders
+  - name: Purchasing
+  - name: Credit book
+  - name: Inventory
+  - name: Speech
+  - name: System
+  - name: Webhooks
+security:
+  - bearer: []
+  - session: []
+
+paths:
+  /api/v1/health:
+    get:
+      tags: [System]
+      summary: Health of the database, migrations, inventory sync and speech providers
+      security: []
+      responses:
+        '200': {description: Healthy, content: {application/json: {schema: {$ref: '#/components/schemas/Health'}}}}
+        '503': {description: Database unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/Health'}}}}
+  /api/health:
+    get:
+      tags: [System]
+      summary: Deprecated alias of /api/v1/health
+      deprecated: true
+      security: []
+      responses:
+        '200': {description: Healthy, headers: {Deprecation: {$ref: '#/components/headers/Deprecation'}}, content: {application/json: {schema: {$ref: '#/components/schemas/Health'}}}}
+        '503': {description: Database unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/Health'}}}}
+  /api/v1/metrics:
+    get:
+      tags: [System]
+      summary: Request counts and latency per route (this process)
+      responses:
+        '200': {description: Metrics, content: {application/json: {schema: {$ref: '#/components/schemas/Metrics'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/openapi.json:
+    get:
+      tags: [System]
+      summary: This document
+      security: []
+      responses:
+        '200': {description: OpenAPI 3.1 document, content: {application/json: {schema: {type: object}}}}
+  /api/docs:
+    get:
+      tags: [System]
+      summary: API reference page (Redoc)
+      security: []
+      responses:
+        '200': {description: HTML page, content: {text/html: {schema: {type: string}}}}
+  /api/v1/admin/backup:
+    get:
+      tags: [System]
+      summary: Download a consistent copy of the SQLite database
+      responses:
+        '200': {description: SQLite file, content: {application/vnd.sqlite3: {schema: {type: string, format: binary}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/v1/state:
+    get:
+      tags: [State]
+      summary: The app's whole state and its revision
+      responses:
+        '200':
+          description: State
+          headers: {ETag: {$ref: '#/components/headers/ETag'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/StateEnvelope'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    put:
+      tags: [State]
+      summary: Save the whole state (only changed records are written; each change is audited)
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/StatePut'}}}
+      responses:
+        '200': {description: Saved, headers: {ETag: {$ref: '#/components/headers/ETag'}}, content: {application/json: {schema: {$ref: '#/components/schemas/StateSaved'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: The revision is stale; the current state is returned so the client can merge and retry
+          content: {application/json: {schema: {$ref: '#/components/schemas/StateConflict'}}}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+  /api/v1/state/revision:
+    get:
+      tags: [State]
+      summary: Current revision only (cheap poll for open pages)
+      responses:
+        '200': {description: Revision, content: {application/json: {schema: {type: object, required: [revision], properties: {revision: {type: integer}}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/state/reset:
+    post:
+      tags: [State]
+      summary: Re-seed the demo data in one transaction (audit log and stock movements are kept)
+      requestBody:
+        content: {application/json: {schema: {type: object, additionalProperties: false}}}
+      responses:
+        '200': {description: Fresh state, content: {application/json: {schema: {$ref: '#/components/schemas/StateEnvelope'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/products:
+    get:
+      tags: [Products]
+      summary: List products
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/UpdatedSince'}
+        - {name: category, in: query, schema: {type: string}}
+        - {name: source, in: query, schema: {type: string, enum: [lalia, inventory]}}
+        - {name: sku, in: query, schema: {type: string}}
+      responses:
+        '200': {description: Products, content: {application/json: {schema: {$ref: '#/components/schemas/ProductList'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/products/{product_id}:
+    parameters: [{name: product_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [Products]
+      summary: One product (ETag = its revision)
+      responses:
+        '200': {description: Product, headers: {ETag: {$ref: '#/components/headers/ETag'}}, content: {application/json: {schema: {$ref: '#/components/schemas/Product'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [Products]
+      summary: Change product fields (stock changes go through /stock-movements)
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ProductPatch'}}}
+      responses:
+        '200': {description: Updated, headers: {ETag: {$ref: '#/components/headers/ETag'}}, content: {application/json: {schema: {$ref: '#/components/schemas/Product'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+
+  /api/v1/stock-movements:
+    get:
+      tags: [Products]
+      summary: Stock movements (append-only history of every stock change)
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/UpdatedSince'}
+        - {name: product_id, in: query, schema: {type: string}}
+        - {name: reason, in: query, schema: {$ref: '#/components/schemas/StockReason'}}
+      responses:
+        '200': {description: Movements, content: {application/json: {schema: {$ref: '#/components/schemas/StockMovementList'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      tags: [Products]
+      summary: Record a stock change (goods received, return, adjustment)
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/StockMovementCreate'}}}
+      responses:
+        '201': {description: Recorded, content: {application/json: {schema: {$ref: '#/components/schemas/StockMovement'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+
+  /api/v1/customers:
+    get:
+      tags: [Orders]
+      summary: List customers (phone numbers are shown as the last 4 digits only)
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/UpdatedSince'}
+        - {name: kind, in: query, schema: {type: string}}
+      responses:
+        '200': {description: Customers, content: {application/json: {schema: {$ref: '#/components/schemas/CustomerList'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/customers/{customer_id}:
+    parameters: [{name: customer_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [Orders]
+      summary: One customer with their credit-book balance
+      responses:
+        '200': {description: Customer, content: {application/json: {schema: {$ref: '#/components/schemas/Customer'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/vendors:
+    get:
+      tags: [Purchasing]
+      summary: List vendors
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/UpdatedSince'}
+        - {name: kind, in: query, schema: {type: string}}
+      responses:
+        '200': {description: Vendors, content: {application/json: {schema: {$ref: '#/components/schemas/VendorList'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/vendors/{vendor_id}:
+    parameters: [{name: vendor_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [Purchasing]
+      summary: One vendor with the amount the shop owes them
+      responses:
+        '200': {description: Vendor, content: {application/json: {schema: {$ref: '#/components/schemas/Vendor'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/orders:
+    get:
+      tags: [Orders]
+      summary: List customer orders
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/UpdatedSince'}
+        - {name: status, in: query, schema: {type: string}}
+        - {name: customer_id, in: query, schema: {type: string}}
+        - {name: channel, in: query, schema: {type: string}}
+        - {name: product_id, in: query, schema: {type: string}}
+      responses:
+        '200': {description: Orders, content: {application/json: {schema: {$ref: '#/components/schemas/OrderList'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      tags: [Orders]
+      summary: Place an order (priced from the catalogue, bulk discounts applied, stock reduced)
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/OrderCreate'}}}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/Order'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /api/v1/orders/{order_id}:
+    parameters: [{name: order_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [Orders]
+      summary: One order
+      responses:
+        '200': {description: Order, content: {application/json: {schema: {$ref: '#/components/schemas/Order'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/purchase-orders:
+    get:
+      tags: [Purchasing]
+      summary: List purchase orders (with every locked version)
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/UpdatedSince'}
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/PoStatus'}}
+        - {name: vendor_id, in: query, schema: {type: string}}
+      responses:
+        '200': {description: Purchase orders, content: {application/json: {schema: {$ref: '#/components/schemas/PurchaseOrderList'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/purchase-orders/{po_id}:
+    parameters: [{name: po_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [Purchasing]
+      summary: One purchase order
+      responses:
+        '200': {description: Purchase order, content: {application/json: {schema: {$ref: '#/components/schemas/PurchaseOrder'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/ledger-entries:
+    get:
+      tags: [Credit book]
+      summary: Credit book entries (customer kadan and vendor payables)
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/UpdatedSince'}
+        - {name: party, in: query, schema: {type: string, enum: [customer, vendor]}}
+        - {name: party_id, in: query, schema: {type: string}}
+        - {name: customer_id, in: query, schema: {type: string}}
+        - {name: vendor_id, in: query, schema: {type: string}}
+        - {name: type, in: query, schema: {$ref: '#/components/schemas/LedgerType'}}
+      responses:
+        '200': {description: Entries, content: {application/json: {schema: {$ref: '#/components/schemas/LedgerEntryList'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      tags: [Credit book]
+      summary: Add an entry (a payment, a credit sale …). Entries are never edited or deleted; reverse with a new entry.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/LedgerEntryCreate'}}}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/LedgerEntry'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /api/v1/ledger-entries/{entry_id}:
+    parameters: [{name: entry_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [Credit book]
+      summary: One entry
+      responses:
+        '200': {description: Entry, content: {application/json: {schema: {$ref: '#/components/schemas/LedgerEntry'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/audit-log:
+    get:
+      tags: [System]
+      summary: Every change, who made it and how (voice, tap, sync, api). Append-only.
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/UpdatedSince'}
+        - {name: entity, in: query, schema: {type: string}}
+        - {name: entity_id, in: query, schema: {type: string}}
+      responses:
+        '200': {description: Audit rows, content: {application/json: {schema: {$ref: '#/components/schemas/AuditList'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/v1/inventory/sync-runs:
+    get:
+      tags: [Inventory]
+      summary: Past syncs with the inventory software
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/UpdatedSince'}
+        - {name: status, in: query, schema: {type: string, enum: [running, ok, review, failed]}}
+      responses:
+        '200': {description: Runs, content: {application/json: {schema: {$ref: '#/components/schemas/SyncRunList'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      tags: [Inventory]
+      summary: Sync now from the configured source (INVENTORY_SOURCE)
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        content: {application/json: {schema: {type: object, additionalProperties: false}}}
+      responses:
+        '201': {description: Run report, content: {application/json: {schema: {$ref: '#/components/schemas/SyncRun'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+        '502': {$ref: '#/components/responses/ProviderFailed'}
+  /api/v1/inventory/imports:
+    post:
+      tags: [Inventory]
+      summary: Import an export file (CSV, XLSX or JSON) and sync from it
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              additionalProperties: false
+              properties:
+                file: {type: string, format: binary}
+                format: {type: string, enum: [csv, xlsx, json]}
+      responses:
+        '201': {description: Run report, content: {application/json: {schema: {$ref: '#/components/schemas/SyncRun'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+  /api/v1/inventory/sync-runs/{run_id}:
+    parameters: [{name: run_id, in: path, required: true, schema: {type: integer}}]
+    get:
+      tags: [Inventory]
+      summary: One run with its report
+      responses:
+        '200': {description: Run, content: {application/json: {schema: {$ref: '#/components/schemas/SyncRun'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/inventory/sync-runs/{run_id}/decisions:
+    parameters: [{name: run_id, in: path, required: true, schema: {type: integer}}]
+    post:
+      tags: [Inventory]
+      summary: Accept or reject changes held for review (unit mismatch, price change above 20%, suggested match)
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ReviewDecision'}}}
+      responses:
+        '200': {description: Updated run, content: {application/json: {schema: {$ref: '#/components/schemas/SyncRun'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+
+  /api/v1/transcribe:
+    post:
+      tags: [Speech]
+      summary: Speech to text (Wispr Flow, then Whisper). Rate limited more strictly (costs money).
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/TranscribeRequest'}}}
+      responses:
+        '200': {description: Transcript, content: {application/json: {schema: {$ref: '#/components/schemas/Transcript'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+        '502': {$ref: '#/components/responses/ProviderFailed'}
+  /api/transcribe:
+    post:
+      tags: [Speech]
+      summary: Deprecated alias of /api/v1/transcribe
+      deprecated: true
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/TranscribeRequest'}}}
+      responses:
+        '200': {description: Transcript, headers: {Deprecation: {$ref: '#/components/headers/Deprecation'}}, content: {application/json: {schema: {$ref: '#/components/schemas/Transcript'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+        '502': {$ref: '#/components/responses/ProviderFailed'}
+  /api/v1/translate:
+    post:
+      tags: [Speech]
+      summary: Translate free text (meaning only; items and numbers always come from the original words)
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/TranslateRequest'}}}
+      responses:
+        '200': {description: Translation, content: {application/json: {schema: {$ref: '#/components/schemas/Translation'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+        '502': {$ref: '#/components/responses/ProviderFailed'}
+  /api/translate:
+    post:
+      tags: [Speech]
+      summary: Deprecated alias of /api/v1/translate
+      deprecated: true
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/TranslateRequest'}}}
+      responses:
+        '200': {description: Translation, headers: {Deprecation: {$ref: '#/components/headers/Deprecation'}}, content: {application/json: {schema: {$ref: '#/components/schemas/Translation'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+        '502': {$ref: '#/components/responses/ProviderFailed'}
+  /api/v1/understand:
+    post:
+      tags: [Speech]
+      summary: LLM order-understanding hook (501 until LLM_PARSER_URL is set; the app then uses its rule parser)
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/UnderstandRequest'}}}
+      responses:
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+  /api/understand:
+    post:
+      tags: [Speech]
+      summary: Deprecated alias of /api/v1/understand
+      deprecated: true
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/UnderstandRequest'}}}
+      responses:
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+
+  /api/v1/webhooks/whatsapp:
+    get:
+      tags: [Webhooks]
+      summary: Meta webhook verification (hub.mode, hub.verify_token, hub.challenge)
+      security: []
+      parameters:
+        - {name: hub.mode, in: query, schema: {type: string}}
+        - {name: hub.verify_token, in: query, schema: {type: string}}
+        - {name: hub.challenge, in: query, schema: {type: string}}
+      responses:
+        '200': {description: The challenge, content: {text/plain: {schema: {type: string}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+    post:
+      tags: [Webhooks]
+      summary: WhatsApp Business events, signed with X-Hub-Signature-256
+      security: []
+      parameters: [{name: X-Hub-Signature-256, in: header, required: true, schema: {type: string}}]
+      requestBody:
+        content: {application/json: {schema: {type: object}}}
+      responses:
+        '202': {description: Accepted, content: {application/json: {schema: {$ref: '#/components/schemas/WebhookAccepted'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+  /api/v1/webhooks/ivr:
+    post:
+      tags: [Webhooks]
+      summary: Telephony / IVR callback, signed with X-Lalia-Signature
+      security: []
+      parameters: [{name: X-Lalia-Signature, in: header, required: true, schema: {type: string}}]
+      requestBody:
+        content: {application/json: {schema: {type: object}}}
+      responses:
+        '202': {description: Accepted, content: {application/json: {schema: {$ref: '#/components/schemas/WebhookAccepted'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+  /webhook/whatsapp:
+    get:
+      tags: [Webhooks]
+      summary: Deprecated alias of GET /api/v1/webhooks/whatsapp
+      deprecated: true
+      security: []
+      responses:
+        '200': {description: The challenge, content: {text/plain: {schema: {type: string}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+    post:
+      tags: [Webhooks]
+      summary: Deprecated alias of POST /api/v1/webhooks/whatsapp
+      deprecated: true
+      security: []
+      responses:
+        '202': {description: Accepted, content: {application/json: {schema: {$ref: '#/components/schemas/WebhookAccepted'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+  /webhook/ivr:
+    post:
+      tags: [Webhooks]
+      summary: Deprecated alias of /api/v1/webhooks/ivr
+      deprecated: true
+      security: []
+      responses:
+        '202': {description: Accepted, content: {application/json: {schema: {$ref: '#/components/schemas/WebhookAccepted'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '501': {$ref: '#/components/responses/NotConfigured'}
+
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, description: 'A key from API_KEYS ("name:key,…")'}
+    session: {type: apiKey, in: cookie, name: session, description: 'The shop''s own pages; writes also need the X-CSRF-Token header'}
+  headers:
+    ETag: {description: Revision to send back in If-Match, schema: {type: string}}
+    Deprecation: {description: Present on deprecated aliases, schema: {type: string}}
+  parameters:
+    Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+    Cursor: {name: cursor, in: query, description: next_cursor from the previous page, schema: {type: string}}
+    UpdatedSince: {name: updated_since, in: query, schema: {type: string, format: date-time}}
+    IfMatch: {name: If-Match, in: header, description: 'ETag of the revision being changed (or "revision" in the body)', schema: {type: string}}
+    IdempotencyKey: {name: Idempotency-Key, in: header, description: Retries with the same key return the first result, schema: {type: string, maxLength: 200}}
+  responses:
+    BadRequest: {description: Invalid input, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Unauthorized: {description: No or wrong API key / signature, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Forbidden: {description: CSRF token missing or wrong, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    NotFound: {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Conflict: {description: Stale revision or duplicate, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    TooLarge: {description: Request too large, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    BusinessRule: {description: Valid input that breaks a shop rule, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    PreconditionRequired: {description: Revision missing, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    RateLimited: {description: Too many requests, headers: {Retry-After: {schema: {type: string}}}, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    NotConfigured: {description: Key or source not set, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    ProviderFailed: {description: An outside provider failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details, request_id]
+          properties:
+            code: {type: string, examples: [validation_error, revision_conflict, rate_limited]}
+            message: {type: string}
+            details:
+              type: array
+              items: {type: object, required: [field, issue], properties: {field: {type: string}, issue: {type: string}}}
+            request_id: {type: [string, 'null']}
+        fallback: {type: string, description: 'Speech: what the browser should use instead (browser | rules)'}
+        attempts: {type: array, items: {type: object}}
+    Health:
+      type: object
+      required: [status, database, stt, translate]
+      properties:
+        status: {type: string, enum: [ok, degraded]}
+        version: {type: string}
+        database:
+          type: object
+          required: [ok]
+          properties: {ok: {type: boolean}, migration: {type: integer}, revision: {type: integer}}
+        inventory_sync: {type: [object, 'null']}
+        llm_parser: {type: boolean}
+        stt: {type: array, items: {type: string, enum: [wispr, whisper]}}
+        stt_languages: {type: array, items: {type: string}}
+        translate: {type: [string, 'null']}
+        auth: {type: object}
+    Metrics:
+      type: object
+      required: [uptime_s, routes]
+      properties:
+        uptime_s: {type: integer}
+        routes: {type: array, items: {type: object, required: [method, route, count], properties: {method: {type: string}, route: {type: string}, count: {type: integer}, errors: {type: integer}, avg_ms: {type: number}, max_ms: {type: number}}}}
+    State:
+      type: object
+      description: The app's state as the browser uses it (camelCase, millisecond timestamps).
+      required: [version, products, customers, suppliers, orders, complaints, threads, pos, calls, ledger, notifyList, sessions, seq, settings]
+      additionalProperties: false
+      properties:
+        version: {type: integer}
+        products: {type: array, items: {type: object, required: [id, name, unit, price]}}
+        customers: {type: array, items: {$ref: '#/components/schemas/StateRecord'}}
+        suppliers: {type: array, items: {$ref: '#/components/schemas/StateRecord'}}
+        orders: {type: array, items: {$ref: '#/components/schemas/StateRecord'}}
+        complaints: {type: array, items: {$ref: '#/components/schemas/StateRecord'}}
+        threads: {type: array, items: {$ref: '#/components/schemas/StateRecord'}}
+        pos: {type: array, items: {$ref: '#/components/schemas/StateRecord'}}
+        calls: {type: array, items: {$ref: '#/components/schemas/StateRecord'}}
+        ledger: {type: array, items: {$ref: '#/components/schemas/StateRecord'}}
+        notifyList: {type: array, items: {$ref: '#/components/schemas/StateRecord'}}
+        sessions: {type: object}
+        seq: {type: object, additionalProperties: {type: number}}
+        settings: {type: object}
+    StateRecord: {type: object, required: [id]}
+    StateEnvelope:
+      type: object
+      required: [revision, state]
+      properties: {revision: {type: integer}, state: {$ref: '#/components/schemas/State'}}
+    StatePut:
+      type: object
+      required: [revision, state]
+      additionalProperties: false
+      properties:
+        revision: {type: integer, minimum: 0}
+        state: {$ref: '#/components/schemas/State'}
+        source: {type: string, enum: [voice, tap, api], default: tap}
+    StateSaved:
+      type: object
+      required: [revision, changes]
+      properties: {revision: {type: integer}, changes: {type: integer, description: Audit rows written}}
+    StateConflict:
+      allOf:
+        - {$ref: '#/components/schemas/Error'}
+        - {type: object, required: [revision, state], properties: {revision: {type: integer}, state: {$ref: '#/components/schemas/State'}}}
+    Unit: {type: string, enum: [kg, g, L, ml, nos, packet, dozen, bunch, box, sack]}
+    Product:
+      type: object
+      required: [id, name, unit, price, stock, synonyms, source, revision, created_at, updated_at]
+      properties:
+        id: {type: string}
+        sku: {type: [string, 'null']}
+        name: {type: string}
+        ta: {type: string, description: Tamil name}
+        category: {type: string}
+        unit: {type: string}
+        price: {type: number}
+        cost: {type: [number, 'null']}
+        stock: {type: number}
+        low_at: {type: [number, 'null']}
+        pack_size: {type: [number, 'null']}
+        pack_unit: {type: [string, 'null']}
+        sack_qty: {type: [number, 'null']}
+        box_qty: {type: [number, 'null']}
+        max_discount: {type: [number, 'null']}
+        min_price: {type: [number, 'null']}
+        auto_pct: {type: [number, 'null']}
+        synonyms: {type: array, items: {type: string}}
+        discount_rules: {type: array, items: {type: object}}
+        source: {type: string, enum: [lalia, inventory]}
+        needs_local_names: {type: boolean}
+        inventory_synced_at: {type: [string, 'null'], format: date-time}
+        revision: {type: integer}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ProductPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: {type: integer}
+        name: {type: string, minLength: 1, maxLength: 200}
+        ta: {type: string, maxLength: 200}
+        category: {type: string, maxLength: 100}
+        unit: {$ref: '#/components/schemas/Unit'}
+        price: {type: number, minimum: 0}
+        cost: {type: number, minimum: 0}
+        low_at: {type: number, minimum: 0}
+        max_discount: {type: number, minimum: 0, maximum: 90}
+        min_price: {type: number, minimum: 0}
+        auto_pct: {type: number, minimum: 0, maximum: 90}
+        synonyms: {type: array, maxItems: 100, items: {type: string, minLength: 1, maxLength: 80}}
+        discount_rules: {type: array, maxItems: 20, items: {type: object, additionalProperties: false, required: [minQty, pct], properties: {minQty: {type: number, exclusiveMinimum: 0}, pct: {type: number, minimum: 0, maximum: 90}}}}
+        sku: {type: string, minLength: 1, maxLength: 64}
+    ProductList: {type: object, required: [data, next_cursor], properties: {data: {type: array, items: {$ref: '#/components/schemas/Product'}}, next_cursor: {type: [string, 'null']}}}
+    StockReason: {type: string, enum: [order, grn, return, adjust, inventory_sync]}
+    StockMovement:
+      type: object
+      required: [id, product_id, delta, stock_after, reason, ts]
+      properties:
+        id: {type: string}
+        product_id: {type: string}
+        delta: {type: number}
+        stock_after: {type: number}
+        reason: {$ref: '#/components/schemas/StockReason'}
+        ref: {type: [string, 'null']}
+        note: {type: [string, 'null']}
+        ts: {type: string, format: date-time}
+    StockMovementCreate:
+      type: object
+      required: [product_id, delta, reason]
+      additionalProperties: false
+      properties:
+        product_id: {type: string}
+        delta: {type: number, description: Non-zero change in the product's unit}
+        reason: {type: string, enum: [grn, return, adjust]}
+        ref: {type: string, maxLength: 200}
+        note: {type: string, maxLength: 200}
+    StockMovementList: {type: object, required: [data, next_cursor], properties: {data: {type: array, items: {$ref: '#/components/schemas/StockMovement'}}, next_cursor: {type: [string, 'null']}}}
+    Customer:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        ta: {type: [string, 'null']}
+        kind: {type: [string, 'null']}
+        area: {type: [string, 'null']}
+        phone_last4: {type: [string, 'null']}
+        balance: {type: number}
+        created_at: {type: string}
+        updated_at: {type: string}
+    CustomerList: {type: object, required: [data, next_cursor], properties: {data: {type: array, items: {$ref: '#/components/schemas/Customer'}}, next_cursor: {type: [string, 'null']}}}
+    Vendor:
+      type: object
+      required: [id, name, items]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        kind: {type: [string, 'null']}
+        place: {type: [string, 'null']}
+        credit_days: {type: [integer, 'null']}
+        items: {type: array, items: {type: string}}
+        phone_last4: {type: [string, 'null']}
+        balance: {type: number}
+        created_at: {type: string}
+        updated_at: {type: string}
+    VendorList: {type: object, required: [data, next_cursor], properties: {data: {type: array, items: {$ref: '#/components/schemas/Vendor'}}, next_cursor: {type: [string, 'null']}}}
+    OrderLine:
+      type: object
+      required: [product_id, qty, unit, price, net]
+      properties:
+        product_id: {type: string}
+        name: {type: string}
+        qty: {type: number}
+        unit: {type: string}
+        price: {type: number}
+        discount_pct: {type: number}
+        gross: {type: number}
+        discount: {type: number}
+        net: {type: number}
+    Order:
+      type: object
+      required: [id, customer_id, status, lines, subtotal, discount, total]
+      properties:
+        id: {type: string}
+        customer_id: {type: string}
+        status: {type: string}
+        channel: {type: [string, 'null']}
+        lines: {type: array, items: {$ref: '#/components/schemas/OrderLine'}}
+        subtotal: {type: number}
+        discount: {type: number}
+        total: {type: number}
+        payment_method: {type: [string, 'null']}
+        ordered_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: [string, 'null']}
+        updated_at: {type: [string, 'null']}
+    OrderCreate:
+      type: object
+      required: [customer_id, lines]
+      additionalProperties: false
+      properties:
+        customer_id: {type: string}
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [product_id, qty]
+            additionalProperties: false
+            properties:
+              product_id: {type: string}
+              qty: {type: number, exclusiveMinimum: 0, maximum: 100000}
+              price: {type: number, minimum: 0, description: Agreed price per unit (default the catalogue price)}
+        channel: {type: string, enum: [api, whatsapp, ivr, voice, tap], default: api}
+        payment_method: {type: string, enum: [cash, upi, credit]}
+        note: {type: string, maxLength: 200}
+    OrderList: {type: object, required: [data, next_cursor], properties: {data: {type: array, items: {$ref: '#/components/schemas/Order'}}, next_cursor: {type: [string, 'null']}}}
+    PoStatus: {type: string, enum: [Draft, Revising, Confirmed, Disputed, Acknowledged, Received, Cancelled]}
+    PurchaseOrder:
+      type: object
+      required: [id, vendor_id, status, version, lines, total, versions]
+      properties:
+        id: {type: string}
+        vendor_id: {type: string}
+        status: {$ref: '#/components/schemas/PoStatus'}
+        version: {type: integer}
+        lines: {type: array, items: {type: object}}
+        total: {type: number}
+        delivery: {type: [object, 'null']}
+        versions: {type: array, items: {type: object, required: [version, lines], properties: {version: {type: integer}, total: {type: [number, 'null']}, reason: {type: [string, 'null']}, locked_at: {type: [string, 'null']}, lines: {type: array}}}}
+        ack_status: {type: [string, 'null']}
+        created_at: {type: [string, 'null']}
+        updated_at: {type: [string, 'null']}
+    PurchaseOrderList: {type: object, required: [data, next_cursor], properties: {data: {type: array, items: {$ref: '#/components/schemas/PurchaseOrder'}}, next_cursor: {type: [string, 'null']}}}
+    LedgerType: {type: string, enum: [sale, receipt, purchase, payment, credit-note]}
+    LedgerEntry:
+      type: object
+      required: [id, party, party_id, type, amount]
+      properties:
+        id: {type: string}
+        party: {type: string, enum: [customer, vendor]}
+        party_id: {type: string}
+        type: {$ref: '#/components/schemas/LedgerType'}
+        amount: {type: number}
+        ref: {type: [string, 'null']}
+        note: {type: [string, 'null']}
+        method: {type: [string, 'null']}
+        due_at: {type: [string, 'null'], format: date-time}
+        proof_text: {type: [string, 'null'], description: What was said when the entry was made}
+        entry_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: [string, 'null']}
+        updated_at: {type: [string, 'null']}
+    LedgerEntryCreate:
+      type: object
+      required: [party, party_id, type, amount]
+      additionalProperties: false
+      properties:
+        party: {type: string, enum: [customer, vendor]}
+        party_id: {type: string}
+        type: {$ref: '#/components/schemas/LedgerType'}
+        amount: {type: number, exclusiveMinimum: 0, maximum: 10000000}
+        ref: {type: string, maxLength: 200}
+        note: {type: string, maxLength: 200}
+        method: {type: string, enum: [cash, upi, bank, cheque, credit]}
+        due_days: {type: integer, minimum: 0, maximum: 365}
+        proof_text: {type: string, maxLength: 2000}
+    LedgerEntryList: {type: object, required: [data, next_cursor], properties: {data: {type: array, items: {$ref: '#/components/schemas/LedgerEntry'}}, next_cursor: {type: [string, 'null']}}}
+    AuditList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [id, ts, entity, entity_id, action, source]
+            properties:
+              id: {type: string}
+              ts: {type: string}
+              revision: {type: integer}
+              entity: {type: string}
+              entity_id: {type: string}
+              action: {type: string}
+              before: {}
+              after: {}
+              source: {type: string, enum: [voice, tap, sync, api]}
+              client: {type: [string, 'null']}
+              request_id: {type: [string, 'null']}
+        next_cursor: {type: [string, 'null']}
+    ReviewItem:
+      type: object
+      required: [id, kind, reason, status]
+      properties:
+        id: {type: string}
+        kind: {type: string, enum: [unit, price, cost, match]}
+        product_id: {type: [string, 'null']}
+        name: {type: string}
+        line: {type: integer}
+        reason: {type: string}
+        current: {type: object}
+        proposed: {type: object}
+        status: {type: string, enum: [pending, accepted, rejected]}
+        decided_at: {type: string}
+    SyncRun:
+      type: object
+      required: [id, status, source, rows, matched, updated, added, unmatched, review, needs_review, errors]
+      properties:
+        id: {type: string}
+        status: {type: string, enum: [running, ok, review, failed]}
+        source: {type: string}
+        file_name: {type: [string, 'null']}
+        started_at: {type: string}
+        finished_at: {type: [string, 'null']}
+        rows: {type: integer}
+        matched: {type: integer}
+        updated: {type: integer}
+        added: {type: integer}
+        added_items: {type: array, items: {type: object}}
+        unmatched: {type: array, items: {type: object, required: [product_id, name]}}
+        review: {type: array, items: {$ref: '#/components/schemas/ReviewItem'}}
+        needs_review: {type: integer}
+        errors: {type: array, items: {type: object}}
+        created_at: {type: string}
+        updated_at: {type: string}
+    SyncRunList: {type: object, required: [data, next_cursor], properties: {data: {type: array, items: {$ref: '#/components/schemas/SyncRun'}}, next_cursor: {type: [string, 'null']}}}
+    ReviewDecision:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items: {type: array, minItems: 1, maxItems: 1000, items: {type: string}}
+        action: {type: string, enum: [accept, reject], default: accept}
+    TranscribeRequest:
+      type: object
+      required: [audio]
+      additionalProperties: false
+      properties:
+        audio: {type: string, description: Base64 16 kHz mono PCM16 WAV (25 MB max)}
+        hints: {type: array, maxItems: 300, items: {type: string, maxLength: 80}}
+        languages: {type: array, maxItems: 5, items: {type: string, minLength: 2, maxLength: 5}}
+    Transcript:
+      type: object
+      required: [text, provider]
+      properties:
+        text: {type: string}
+        provider: {type: string, enum: [wispr, whisper]}
+        detected_language: {type: [string, 'null']}
+        confidence: {type: [number, 'null']}
+        segments: {type: array, items: {type: object}}
+        attempts: {type: array, items: {type: object}}
+    TranslateRequest:
+      type: object
+      required: [text]
+      additionalProperties: false
+      properties:
+        text: {type: string, minLength: 1, maxLength: 2000}
+        to: {type: string, enum: [en, ta, tanglish], default: en}
+        from: {type: string, maxLength: 20}
+    Translation:
+      type: object
+      required: [text, numbers_ok]
+      properties:
+        text: {type: string}
+        to: {type: string}
+        model: {type: string}
+        numbers_ok: {type: boolean}
+        missing_numbers: {type: array, items: {type: string}}
+    UnderstandRequest:
+      type: object
+      required: [text]
+      additionalProperties: false
+      properties:
+        text: {type: string, minLength: 1, maxLength: 2000}
+        lang: {type: string}
+        catalogue: {type: array, items: {type: object, required: [id]}}
+    WebhookAccepted: {type: object, required: [accepted], properties: {accepted: {type: boolean}, messages: {type: integer}}}

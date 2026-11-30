@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8" /><title>Lalia speech pipeline tests</title></head>
+<body>
+<pre id="out">running…</pre>
+<script type="module">
+// Client side of the speech pipeline: 16 kHz WAV for Wispr Flow, /api/transcribe and
+// /api/translate handling (server mocked), and "repeat only the unclear part".
+import * as store from '/static/js/store.js';
+import * as stt from '/static/js/stt.js';
+import * as engine from '/static/js/engine.js';
+import * as ve from '/static/js/vendor-engine.js';
+
+const out = [];
+let pass = 0, fail = 0;
+const check = (name, cond, detail) => {
+  if (cond) { pass++; out.push('PASS ' + name); } else { fail++; out.push('FAIL ' + name + ' ' + JSON.stringify(detail ?? '')); }
+  document.getElementById('out').textContent = out.join('\n') + '\n…';
+};
+const realFetch = window.fetch.bind(window);
+let mock = null;
+window.fetch = (url, opts) => (mock && /\/(transcribe|translate|understand)$/.test(String(url)) ? mock(url, opts) : realFetch(url, opts));
+const json = (status, body) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
+
+try {
+  await store.load(); await store.reset();
+  await stt.loaded;
+
+  // WAV encoding (Wispr: base64, 16 kHz, PCM16, mono)
+  const wav = new DataView(stt.encodeWav(new Float32Array([0, 0.5, -0.5, 1, -1]), 16000));
+  const tag = o => String.fromCharCode(...[0, 1, 2, 3].map(i => wav.getUint8(o + i)));
+  check('WAV header: RIFF/WAVE, PCM, mono, 16 kHz, 16-bit', tag(0) === 'RIFF' && tag(8) === 'WAVE' && wav.getUint16(20, true) === 1 && wav.getUint16(22, true) === 1 && wav.getUint32(24, true) === 16000 && wav.getUint16(34, true) === 16 && wav.byteLength === 44 + 10);
+  check('PCM16 samples clamp to range', wav.getInt16(44 + 6, true) === 32767 && wav.getInt16(44 + 8, true) === -32768);
+
+  // Resampling: 1 s of 48 kHz stereo → 16 000 mono samples; 8 kHz → 16 kHz upsampling
+  const tone = (rate, f = 440) => Float32Array.from({ length: rate }, (_, i) => 0.5 * Math.sin(2 * Math.PI * f * i / rate));
+  const m48 = stt.toMono16k([tone(48000), tone(48000)], 48000);
+  check('48 kHz stereo → 16 kHz mono (1 s = 16 000 samples)', m48.length === 16000 && Math.abs(m48[1000] - 0.5 * Math.sin(2 * Math.PI * 440 * 1000 / 16000)) < 0.05, m48.length);
+  check('8 kHz → 16 kHz upsampling', stt.toMono16k([tone(8000)], 8000).length === 16000);
+  // Real decode path (a 44.1 kHz WAV file, as a phone might record)
+  // Headless Chrome has no audio engine (creating an audio context blocks), so the real
+  // decode is checked only in a normal browser window.
+  const headless = /HeadlessChrome/.test(navigator.userAgent);
+  const w16 = headless ? null : await stt.toWav16k(new Blob([stt.encodeWav(tone(44100), 44100)], { type: 'audio/wav' }));
+  if (w16) check('decode 44.1 kHz WAV → 16 kHz WAV for Wispr', Math.abs((w16.byteLength - 44) / 2 - 16000) <= 2, w16.byteLength);
+  else out.push('SKIP audio decode (no audio engine in headless Chrome; open this page in Chrome/Edge to run it)');
+
+  // Hints come from the live catalogue and vendor list
+  const h = stt.hints();
+  check('vocabulary hints: local names, vendors, slang', ['thakkali', 'vengayam', 'inji', 'Murugan Traders', 'moota', 'kadan'].every(x => h.includes(x)) && h.length <= 160, h.slice(0, 12));
+
+  // /api/transcribe: request shape + unclear segments
+  let sent = null;
+  mock = (url, opts) => { sent = JSON.parse(opts.body); return json(200, { text: 'Vengayam 38 kilo dhaan vandhuchu, oru moota azhugi', provider: 'whisper', confidence: 0.71, detected_language: 'tamil',
+    segments: [{ text: 'Vengayam 38 kilo dhaan vandhuchu,', low: false, no_speech: 0.01 }, { text: 'oru moota azhugi', low: true, no_speech: 0.05 }, { text: '[noise]', low: true, no_speech: 0.9 }] }); };
+  const clip = new Blob([w16 || stt.encodeWav(tone(16000), 16000)], { type: 'audio/wav' });
+  const r = w16 ? await stt.transcribe(clip, ['Vel Mart']) : await (async () => {
+    // Without a decoder, exercise the request/response handling directly.
+    const res = await fetch('/api/transcribe', { method: 'POST', body: JSON.stringify({ audio: stt.toBase64(stt.encodeWav(tone(16000), 16000)), hints: ['Vel Mart', ...stt.hints()], languages: stt.status.languages }) });
+    const j = await res.json();
+    return { provider: j.provider, unclear: j.segments.filter(s => s.low && s.no_speech <= 0.6).map(s => s.text) };
+  })();
+  check('transcribe posts base64 WAV + hints + languages', sent && /^UklGR/.test(sent.audio) && sent.hints[0] === 'Vel Mart' && sent.hints.includes('vengayam') && Array.isArray(sent.languages), sent && { hints: sent.hints.length, languages: sent.languages });
+  check('low-confidence speech segments become "unclear" (noise ignored)', JSON.stringify(r.unclear) === JSON.stringify(['oru moota azhugi']) && r.provider === 'whisper', r);
+  mock = () => json(502, { error: 'All providers failed', fallback: 'browser' });
+  if (w16) {
+    let threw = false; try { await stt.transcribe(clip); } catch { threw = true; }
+    check('server failure throws (the mic then uses the browser transcript)', threw);
+  }
+
+  // /api/translate: number guard
+  stt.status.translate = 'gpt-4o-mini';
+  mock = () => json(200, { text: 'I need 25 kg of rice. Can you reduce it?', numbers_ok: true });
+  check('translation shown when numbers survive', (await stt.translate('25 kilo arisi kammi pannuveengala?', 'en')) === 'I need 25 kg of rice. Can you reduce it?');
+  mock = () => json(200, { text: 'I need 20 kg of rice.', numbers_ok: false, missing_numbers: ['25'] });
+  check('translation dropped when a number changed', (await stt.translate('25 kilo arisi venum', 'en')) === null);
+
+  // Engines: keep understood items, ask to repeat only the unclear part
+  const cid = 'lakshmi';
+  engine.handleUserInput(cid, 'Rendu kilo thakkali, oru litre paal', { via: 'mic', provider: 'whisper', confidence: 0.6, unclear: ['anju muttai'] });
+  const msgs = engine.session(cid).messages;
+  const card = msgs.filter(m => m.kind === 'card').pop();
+  check('customer: understood items kept on the card', card && card.card.lines.some(l => l.productId === 'tomato') && card.card.lines.some(l => l.productId === 'milk'));
+  check('customer: asks to repeat only the unclear part', msgs.some(m => m.from === 'bot' && /anju muttai/.test(m.text)) && msgs.find(m => m.from === 'user').stt === 'whisper');
+  ve.turn('murugan', 'Shop', 'Murugan Traders, 50 kilo vengayam, 25 kilo urulai', { via: 'mic', provider: 'wispr', unclear: ['inji'] });
+  const call = ve.currentCall('murugan');
+  check('vendor: lines kept, unclear part asked again', ve.currentPO('murugan').lines.length === 2 && call.turns.some(t => t.speaker === 'Lalia' && /“inji”/.test(t.text)) && call.turns[0].stt === 'wispr');
+} catch (e) { fail++; out.push('ERROR ' + e.message + '\n' + e.stack); }
+out.push(`\n${pass} passed, ${fail} failed`);
+document.getElementById('out').textContent = out.join('\n');
+</script>
+</body>
+</html>

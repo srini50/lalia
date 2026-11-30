@@ -1,0 +1,45 @@
+  <!-- Bill -->
+  <dialog id="billDialog" class="dialog">
+    <div class="bill" id="billContent"></div>
+    <div class="dialog-actions no-print">
+      <button class="btn-ghost" data-action="close-dialog">Close</button>
+      <button class="btn-ghost" id="billSpeak" data-say-order=""><i class="bi bi-volume-up-fill"></i> Speak amount</button>
+      <button class="btn-ghost" id="billPdf" data-bill-pdf=""><i class="bi bi-file-earmark-pdf"></i> PDF</button>
+      <button class="btn-primary" data-action="print-bill"><i class="bi bi-printer"></i> Print bill</button>
+    </div>
+  </dialog>
+
+  <!-- Product editor -->
+  <dialog id="productDialog" class="dialog">
+    <form id="productForm" class="product-form" method="dialog">
+      <h2 id="productFormTitle">Edit product</h2>
+      <div class="grid2">
+        <label>Product name<input name="name" required /></label>
+        <label>Tamil name<input name="ta" /></label>
+        <label class="span2">Local names / synonyms <small>(comma separated: how customers say it, plus common mis-hearings)</small><input name="synonyms" /></label>
+        <label>Category<input name="category" list="categories" required /></label>
+        <label>Unit
+          <select name="unit">
+            <option value="kg">kg</option><option value="L">L</option><option value="nos">nos</option>
+            <option value="packet">packet</option><option value="dozen">dozen</option><option value="bunch">bunch</option>
+          </select>
+        </label>
+        <label>Price (₹ per unit)<input name="price" type="number" step="0.5" min="0" required /></label>
+        <label>Stock<input name="stock" type="number" step="0.25" min="0" required /></label>
+        <label>Low-stock alert at<input name="lowAt" type="number" step="0.5" min="0" /></label>
+        <label>Default qty (if not said)<input name="defaultQty" type="number" step="0.25" min="0" /></label>
+        <label class="span2">Bulk discount rules <small>(min qty : % — e.g. "10:3, 25:5")</small><input name="rules" /></label>
+        <label>Max negotiable %<input name="maxDiscount" type="number" step="0.5" min="0" max="50" /></label>
+        <label>Min price ₹ per unit <small>(never below)</small><input name="minPrice" type="number" step="0.01" min="0" /></label>
+        <label>Lalia auto-approves up to %<input name="autoPct" type="number" step="0.5" min="0" max="50" /></label>
+        <label>Cost price ₹ per unit<input name="cost" type="number" step="0.01" min="0" /></label>
+      </div>
+      <datalist id="categories"></datalist>
+      <div class="dialog-actions">
+        <button type="button" class="btn-ghost danger" data-action="delete-product" id="deleteProductBtn">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" data-action="close-dialog">Cancel</button>
+        <button type="submit" class="btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>

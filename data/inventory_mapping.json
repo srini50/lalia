@@ -1,0 +1,68 @@
+{
+ "_note": "Column names of your inventory software's export. Add your own headers at the front of a list; matching ignores case, spaces and punctuation. Defaults cover Tally, Vyapar, Marg and GoFrugal exports.",
+ "fields": {
+  "sku": [
+   "Item Code",
+   "SKU",
+   "Barcode",
+   "Part No"
+  ],
+  "name": [
+   "Item Name",
+   "Stock Item",
+   "Product",
+   "Particulars"
+  ],
+  "category": [
+   "Group",
+   "Category",
+   "Stock Group"
+  ],
+  "unit": [
+   "Unit",
+   "UOM"
+  ],
+  "price": [
+   "MRP",
+   "Selling Price",
+   "Sale Rate"
+  ],
+  "cost": [
+   "Purchase Rate",
+   "Cost"
+  ],
+  "stock": [
+   "Closing Stock",
+   "Qty",
+   "Stock",
+   "Closing Quantity"
+  ]
+ },
+ "units": {
+  "kg": [
+   "Kgs",
+   "KG",
+   "Kilo"
+  ],
+  "L": [
+   "Ltr",
+   "Ltrs",
+   "L"
+  ],
+  "nos": [
+   "Nos",
+   "Pcs"
+  ],
+  "packet": [
+   "Pkt",
+   "Pkts"
+  ],
+  "dozen": [
+   "Doz"
+  ],
+  "bunch": [
+   "Bunch",
+   "Kattu"
+  ]
+ }
+}

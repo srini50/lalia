@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+{% block content %}
+    <section class="view customer-view" id="customerView" aria-label="Customer chat">
+      <div class="phone" id="phone">
+        <div class="phone-head">
+          <div class="avatar bot-avatar"><i class="bi bi-basket2-fill"></i></div>
+          <div class="ph-title">
+            <strong>Lalia · Vel Mart</strong>
+            <span id="phStatus">online</span>
+          </div>
+          <button class="icon-btn light" data-action="toggle-mute" id="muteBtn" title="Mute / unmute Lalia's voice" aria-label="Mute voice">
+            <i class="bi bi-volume-up-fill"></i>
+          </button>
+          <button class="icon-btn light" data-action="clear-chat" title="Clear this chat" aria-label="Clear chat">
+            <i class="bi bi-trash3"></i>
+          </button>
+        </div>
+
+        <div class="lang-switch" id="langSwitch" role="radiogroup" aria-label="Reply language"></div>
+
+        <div class="chat" id="chat" aria-live="polite"></div>
+
+        <div class="rec-overlay" id="recOverlay" hidden>
+          <div class="rec-pulse"><i class="wi-whisper" aria-hidden="true"></i></div>
+          <p class="rec-label" id="recLabel">Listening…</p>
+          <p class="rec-interim" id="recInterim"></p>
+        </div>
+
+        <form class="composer" id="composer" autocomplete="off">
+          <input type="text" id="textInput" placeholder="Type a message…" aria-label="Type a message" />
+          <button type="submit" class="send-btn" id="sendBtn" aria-label="Send"><i class="bi bi-send-fill"></i></button>
+          <button type="button" class="mic-btn" id="micBtn" aria-label="Hold to talk">
+            <i class="wi-whisper" aria-hidden="true"></i>
+          </button>
+        </form>
+      </div>
+
+      <aside class="demo-panel">
+        <div class="panel">
+          <p class="panel-label">Customer</p>
+          <div class="cust-list" id="custList"></div>
+        </div>
+        <div class="panel">
+          <p class="panel-label">Demo scenarios <span class="muted">· tap to send as a voice note</span></p>
+          <div class="scenarios" id="scenarios"></div>
+        </div>
+        <div class="panel">
+          <p class="panel-label">What Lalia remembers</p>
+          <div id="memoryPanel" class="memory"></div>
+        </div>
+        <div class="panel tips">
+          <p class="panel-label">Voice</p>
+          <div id="voiceInfo" class="voice-info"></div>
+        </div>
+      </aside>
+    </section>
+{% endblock %}
